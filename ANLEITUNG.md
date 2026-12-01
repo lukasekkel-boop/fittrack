@@ -34,8 +34,8 @@ Bei neuem iPhone: App installieren → Profil → **Backup importieren**.
 Web-Apps dürfen Apple Health nicht direkt lesen. Ein Kurzbefehl überbrückt das (einmalig einrichten):
 
 1. App **Kurzbefehle** öffnen → **+**.
-2. Aktion **„Health-Messwerte suchen"** (Suche: „Health"): Typ **Schritte**, Startdatum **ist heute**.
-3. Aktion **„Statistik berechnen"** → **Summe**.
+2. Aktion **„Health-Messungen suchen"** (Suche: „Health"). Filter: **Typ** = **Schritte**, **Startdatum** = **heute**.
+3. Aktion **„Statistik berechnen"** (Suche: „Statistik") → **Summe**.
 4. Aktion **„Zahl runden"**.
 5. Aktion **„In Zwischenablage kopieren"**.
 6. Kurzbefehl genau **FitTrack Schritte** nennen. Beim ersten Ausführen Health-Zugriff erlauben.
