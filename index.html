@@ -350,24 +350,57 @@ function addList(){
 function foodRow(f, i){
   const src = i === undefined ? `data-id="${f.id}"` : `data-r="${i}"`;
   return `<button class="entry" data-a="pickFood" ${src}><div><div>${f.fav ? '⭐ ' : ''}${esc(f.name)}</div>
-    <small class="muted">${f.brand ? esc(f.brand) + ' · ' : ''}${r0(f.kcal)} kcal / 100 g</small></div><span class="plus">+</span></button>`;
+    <small class="muted">${f.brand ? esc(f.brand) + ' · ' : ''}${f.lazy ? (f.approx ? '≈ ' + r0(f.approx) + ' kcal / 100 g' : 'Nährwerte beim Antippen') : r0(f.kcal) + ' kcal / 100 g'}</small></div><span class="plus">+</span></button>`;
 }
 function refreshAddList(){ const el = $('#addList'); if (el) el.innerHTML = addList(); }
 
 const OFF_FIELDS = 'product_name,product_name_de,brands,nutriments,serving_quantity,code';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function fetchJson(url, ms = 10000){
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+  try {
+    const r = await fetch(url, { signal: c.signal });
+    if (!r.ok){ const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+// Einzelnes Produkt (Nährwerte) laden – mit Wiederholung und zweitem Server
+async function fetchProduct(code){
+  let last;
+  for (const host of ['world', 'de', 'world']){
+    try { const j = await fetchJson(`https://${host}.openfoodfacts.org/api/v2/product/${code}.json?fields=${OFF_FIELDS}`); return j.product || null; }
+    catch(e){ if (e.status === 404) return null; last = e; await sleep(800); }
+  }
+  throw last;
+}
+function cleanBrand(b){
+  const s = (Array.isArray(b) ? b[0] : String(b || '').split(',')[0]) || '';
+  const x = s.replace(/^[a-z]{2}:/, '').trim();
+  return /^[a-z0-9-]+$/.test(x) ? x.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()) : x;
+}
+function salToHit(h){
+  const name = (h.product_name_de || h.product_name || '').trim(); if (!name || !h.code) return null;
+  const en = ((h.nutriscore_data || {}).components || {}).negative;
+  const kj = en && (en.find(x => x.id === 'energy') || {}).value;
+  return { name, brand: cleanBrand(h.brands), code: h.code, approx: kj ? kj / 4.184 : null, lazy: true };
+}
 async function doSearch(q){
   addCtx.q = q; addCtx.loading = true; addCtx.results = null; refreshAddList();
   try {
-    let prods;
     if (/^\d{8,14}$/.test(q)){
-      const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${q}.json?fields=${OFF_FIELDS}`);
-      const j = await r.json(); prods = j.product ? [j.product] : [];
+      const p = await fetchProduct(q);
+      addCtx.results = p ? [offToFood(p)].filter(Boolean) : [];
     } else {
-      const r = await fetch(`https://de.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=30&fields=${OFF_FIELDS}`);
-      const j = await r.json(); prods = j.products || [];
+      try {
+        const j = await fetchJson(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=40&langs=de&fields=code,product_name,product_name_de,brands,nutriscore_data`);
+        addCtx.results = (j.hits || []).map(salToHit).filter(Boolean);
+      } catch(e){
+        // Ersatz: alte Such-Schnittstelle
+        const j = await fetchJson(`https://de.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=30&fields=${OFF_FIELDS}`, 15000);
+        addCtx.results = (j.products || []).map(offToFood).filter(Boolean);
+      }
     }
-    addCtx.results = prods.map(offToFood).filter(Boolean);
-  } catch(e){ addCtx.results = []; toast('Suche fehlgeschlagen – Internet?'); }
+  } catch(e){ addCtx.results = []; toast(navigator.onLine === false ? 'Kein Internet' : 'Open Food Facts antwortet nicht – gleich nochmal versuchen'); }
   addCtx.loading = false;
   if (addCtx.q === q) refreshAddList();
 }
@@ -377,7 +410,20 @@ function offToFood(p){
   if (kcal == null && n.energy_100g != null) kcal = n.energy_100g / 4.184;
   const name = (p.product_name_de || p.product_name || '').trim();
   if (!name || kcal == null || isNaN(+kcal)) return null;
-  return { name, brand: (p.brands || '').split(',')[0].trim(), kcal: +kcal, p: +n.proteins_100g || 0, c: +n.carbohydrates_100g || 0, f: +n.fat_100g || 0, portion: Math.round(+p.serving_quantity) || 0, code: p.code };
+  return { name, brand: cleanBrand(p.brands), kcal: +kcal, p: +n.proteins_100g || 0, c: +n.carbohydrates_100g || 0, f: +n.fat_100g || 0, portion: Math.round(+p.serving_quantity) || 0, code: p.code };
+}
+let loadingPick = false;
+async function pickResult(i){
+  const hit = addCtx.results[i]; if (!hit) return;
+  if (!hit.lazy) return openAmount(hit);
+  if (loadingPick) return; loadingPick = true; toast('Lade Nährwerte …');
+  try {
+    const p = await fetchProduct(hit.code), f = p && offToFood(p);
+    if (!f) return toast('Für dieses Produkt fehlen Nährwerte');
+    f.name = hit.name; if (!f.brand) f.brand = hit.brand;
+    addCtx.results[i] = f; openAmount(f);
+  } catch(e){ toast('Nährwerte konnten nicht geladen werden – nochmal tippen'); }
+  finally { loadingPick = false; }
 }
 function upsertFood(f){
   let x = f.id && D.foods.find(y => y.id === f.id);
@@ -678,7 +724,7 @@ const A = {
   closeSheet: () => closeSheet(),
   openAdd: el => { addCtx = { meal: el.dataset.meal, q: '', results: null, loading: false }; showSheet(sheetAdd(), 'add'); },
   backToAdd: () => showSheet(sheetAdd(), 'add'),
-  pickFood: el => openAmount(el.dataset.id ? D.foods.find(x => x.id === el.dataset.id) : addCtx.results[+el.dataset.r]),
+  pickFood: el => el.dataset.id ? openAmount(D.foods.find(x => x.id === el.dataset.id)) : pickResult(+el.dataset.r),
   setGrams: el => { amtCtx.grams = +el.dataset.g; $('#grams').value = el.dataset.g; $('#preview').innerHTML = amtPreview(); },
   toggleFav: () => {
     const f = upsertFood(amtCtx.food); f.fav = !f.fav; amtCtx.food = f; save();
