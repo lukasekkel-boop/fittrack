@@ -461,8 +461,8 @@ async function gemModels(key){
   names.sort((a, b) => (/lite/.test(a) - /lite/.test(b)) || (/preview/.test(a) - /preview/.test(b)) || ver(b) - ver(a));
   return [...new Set([...names.slice(0, 4), ...FALLBACK_MODELS])];
 }
-async function gemGenerate(key, model, parts, json = true){
-  const j = await fetchJson(`${GAPI}/${model}:generateContent`, 60000, {
+async function gemGenerate(key, model, parts, json = true, ms = 45000){
+  const j = await fetchJson(`${GAPI}/${model}:generateContent`, ms, {
     method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
     body: JSON.stringify({ contents: [{ parts }], generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0 } })
   });
@@ -477,13 +477,23 @@ function errDetail(e){
 }
 const cleanKey = s => String(s || '').replace(/[^\w.-]/g, '');
 // Probiert Modelle der Reihe nach (anderes Modell = eigenes Gratis-Kontingent)
-async function gemRun(key, parts, preferred, json = true){
+// Bei Zeitüberschreitung, Überlastung oder fehlendem Modell geht es mit dem nächsten Modell weiter.
+// log (optional) sammelt pro Modell Ergebnis und Dauer – für die Diagnose beim Schlüssel-Test.
+async function gemRun(key, parts, preferred, json = true, { ms = 45000, log } = {}){
   let cands = await gemModels(key);
   if (preferred) cands = [preferred, ...cands.filter(m => m !== preferred)];
   let last;
-  for (const m of cands.slice(0, 5)){
-    try { return { text: await gemGenerate(key, m, parts, json), model: m }; }
-    catch(e){ last = e; if (keyInvalid(e) || e.name === 'AbortError' || !e.status) throw e; }
+  for (const m of cands.slice(0, 4)){
+    const t0 = Date.now();
+    try {
+      const text = await gemGenerate(key, m, parts, json, ms);
+      if (log) log.push(`✅ ${m} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+      return { text, model: m };
+    } catch(e){
+      last = e;
+      if (log) log.push(`❌ ${m} (${((Date.now() - t0) / 1000).toFixed(1)} s): ${errDetail(e)}`);
+      if (keyInvalid(e) || (!e.status && e.name !== 'AbortError')) throw e;
+    }
   }
   throw last;
 }
@@ -998,18 +1008,31 @@ const F = {
   gemKey: async () => {
     const key = cleanKey($('#gkey').value), st = $('#gstatus');
     if (!key) return toast('Bitte Schlüssel einfügen');
-    st.textContent = '⏳ Teste Verbindung …';
+    st.style.whiteSpace = 'pre-line';
+    const log = [], show = msg => { st.textContent = [msg, ...log].join('\n'); };
+    // Schritt 1: Schlüssel prüfen (Modellliste – kostet kein Kontingent)
+    show('⏳ Prüfe Schlüssel …');
+    const t0 = Date.now();
     try {
-      const r = await gemRun(key, [{ text: 'Antworte nur mit dem Wort OK.' }], null, false);
-      gemSave({ key, model: r.model });
-      st.textContent = '✅ Funktioniert! Du kannst jetzt Essen fotografieren.';
-      setTimeout(() => { closeSheet(); render(); }, 1500);
+      const j = await fetchJson(`${GAPI}?pageSize=200`, 15000, { headers: { 'x-goog-api-key': key } });
+      log.push(`✅ Schlüssel ok, ${(j.models || []).length} Modelle (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     } catch(e){
-      if (keyInvalid(e)){ st.textContent = '❌ Schlüssel ungültig – bitte nochmal kopieren.'; return; }
-      gemSave({ key });
-      st.textContent = e.status === 429 ? '⚠️ Gespeichert, aber das Gratis-Kontingent ist gerade aufgebraucht – später nochmal probieren.'
+      if (keyInvalid(e) || e.status === 400 || e.status === 401 || e.status === 403)
+        return show('❌ Schlüssel abgelehnt: ' + errDetail(e));
+      log.push('⚠️ Modellliste: ' + errDetail(e));
+    }
+    gemSave({ key });
+    // Schritt 2: kurze Testanfrage, notfalls an mehrere Modelle
+    show('⏳ Schlüssel gespeichert – teste KI-Antwort …');
+    try {
+      const r = await gemRun(key, [{ text: 'Antworte nur mit dem Wort OK.' }], null, false, { ms: 25000, log });
+      gemSave({ key, model: r.model });
+      show('✅ Funktioniert! Du kannst jetzt Essen fotografieren.');
+      setTimeout(() => { if (sheetType === 'gemSetup') { closeSheet(); render(); } }, 2500);
+    } catch(e){
+      show(e.status === 429 ? '⚠️ Gespeichert, aber das Gratis-Kontingent ist gerade aufgebraucht – später nochmal probieren.'
         : navigator.onLine === false ? '⚠️ Gespeichert, aber gerade kein Internet.'
-        : '⚠️ Gespeichert, Test fehlgeschlagen: ' + errDetail(e);
+        : '⚠️ Schlüssel gespeichert, aber die KI-Antwort klappt noch nicht. Bitte schick mir einen Screenshot dieser Zeilen:');
     }
   },
   calc: form => {
