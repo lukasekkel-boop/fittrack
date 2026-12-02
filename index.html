@@ -469,6 +469,13 @@ async function gemGenerate(key, model, parts, json = true){
   return ((((j.candidates || [])[0] || {}).content || {}).parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
 }
 const keyInvalid = e => (e.status === 400 || e.status === 401 || e.status === 403) && /api[_ ]?key/i.test(e.body || '');
+// Lesbare Fehlerursache (zur Diagnose direkt anzeigen)
+function errDetail(e){
+  if (e.name === 'AbortError') return 'Zeitüberschreitung – Google hat nicht rechtzeitig geantwortet';
+  if (e.status){ let m = ''; try { m = JSON.parse(e.body).error.message; } catch(_){ m = String(e.body || '').slice(0, 150); } return `HTTP ${e.status}${m ? ': ' + m : ''}`; }
+  return `${e.name || 'Fehler'}: ${e.message || e}`;
+}
+const cleanKey = s => String(s || '').replace(/[^\w.-]/g, '');
 // Probiert Modelle der Reihe nach (anderes Modell = eigenes Gratis-Kontingent)
 async function gemRun(key, parts, preferred, json = true){
   let cands = await gemModels(key);
@@ -547,7 +554,7 @@ async function runPhoto(){
   } catch(e){
     c.error = keyInvalid(e) ? 'Dein Gemini-Schlüssel ist ungültig – prüfe ihn unter Profil → Foto-Erkennung.'
       : e.status === 429 ? 'Das kostenlose Gemini-Kontingent ist gerade aufgebraucht – in ein paar Minuten (oder morgen) nochmal versuchen.'
-      : navigator.onLine === false ? 'Kein Internet.' : 'Analyse fehlgeschlagen – bitte nochmal versuchen.';
+      : navigator.onLine === false ? 'Kein Internet.' : 'Analyse fehlgeschlagen – bitte nochmal versuchen. (' + errDetail(e) + ')';
   }
   c.loading = false;
   if (sheetType === 'photo') $('#sheet').innerHTML = sheetPhoto();
@@ -989,7 +996,7 @@ const F = {
     save(); render(); toast('Gewicht gespeichert');
   },
   gemKey: async () => {
-    const key = $('#gkey').value.trim(), st = $('#gstatus');
+    const key = cleanKey($('#gkey').value), st = $('#gstatus');
     if (!key) return toast('Bitte Schlüssel einfügen');
     st.textContent = '⏳ Teste Verbindung …';
     try {
@@ -1001,7 +1008,8 @@ const F = {
       if (keyInvalid(e)){ st.textContent = '❌ Schlüssel ungültig – bitte nochmal kopieren.'; return; }
       gemSave({ key });
       st.textContent = e.status === 429 ? '⚠️ Gespeichert, aber das Gratis-Kontingent ist gerade aufgebraucht – später nochmal probieren.'
-        : '⚠️ Gespeichert, Test fehlgeschlagen (Internet?). Probier es gleich mit einem Foto.';
+        : navigator.onLine === false ? '⚠️ Gespeichert, aber gerade kein Internet.'
+        : '⚠️ Gespeichert, Test fehlgeschlagen: ' + errDetail(e);
     }
   },
   calc: form => {
