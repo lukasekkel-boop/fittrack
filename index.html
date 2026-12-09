@@ -129,6 +129,11 @@ label.btn{font-size:16px;cursor:pointer}
 .shoprow:last-child{border-bottom:0}.shoprow small{display:block}
 .shoprow input[type=checkbox]{width:22px;height:22px;padding:0;-webkit-appearance:checkbox;appearance:auto;accent-color:var(--accent)}
 .shoprow.got>div{opacity:.45;text-decoration:line-through}
+.seg2{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:12px;padding:4px;margin-bottom:12px}
+.seg2 button{padding:9px;border-radius:9px;font-weight:600;color:var(--muted)}.seg2 button.on{background:var(--card2);color:var(--text)}
+.chips button.on{background:var(--accent);color:#04130a;font-weight:600}
+.tag{flex:none;font-size:12px;background:var(--card2);border-radius:10px;padding:3px 8px}
+.warn{color:var(--c)}
 .price{font-weight:600;padding:6px 0 6px 8px;text-decoration:underline dotted var(--muted)}
 #toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:.25s;z-index:40;pointer-events:none;white-space:nowrap}
 #toast.show{opacity:1;transform:translate(-50%,0)}
@@ -842,12 +847,11 @@ const SHOP_ITEMS = {
   harzer:   { name: 'Harzer Käse', pack: 200, label: '200 g', price: 1.29, n: [125, 27, 0, 0.5] },
   hafer:    { name: 'Haferflocken', pack: 500, label: '500 g', price: 0.89, n: [370, 13, 59, 7] },
   beeren:   { name: 'TK-Beerenmischung', pack: 500, label: '500 g', price: 2.49, n: [45, 1, 8, 0.3] },
-  pudding:  { name: 'Protein-Pudding', pack: 200, label: '200 g', price: 0.99, n: [75, 10, 5, 1.5], piece: [200, 'Becher', 'Becher'] },
+  pudding:  { name: 'Protein-Pudding (ohne Gelatine)', pack: 200, label: '200 g', price: 0.99, n: [75, 10, 5, 1.5], piece: [200, 'Becher', 'Becher'] },
   gurke:    { name: 'Salatgurke', pack: 400, label: '1 Stück', price: 0.69, n: [12, 0.6, 2, 0.1] },
   tomate:   { name: 'Cherrytomaten', pack: 250, label: '250 g', price: 1.29, n: [20, 1, 3, 0.2] },
   paprika:  { name: 'Paprika', pack: 500, label: '3 Stück', price: 1.99, n: [30, 1, 5, 0.3] },
   karotte:  { name: 'Karotten', pack: 1000, label: '1 kg', price: 1.09, n: [36, 1, 7, 0.2] },
-  apfel:    { name: 'Äpfel', pack: 1000, label: '1 kg', price: 1.99, n: [55, 0.3, 13, 0.2], piece: [150, 'Apfel', 'Äpfel'] },
   banane:   { name: 'Bananen', pack: 1000, label: 'ca. 1 kg', price: 1.39, n: [95, 1.1, 21, 0.2], piece: [120, 'Banane', 'Bananen'] },
 };
 const RECIPES = {
@@ -861,15 +865,15 @@ const RECIPES = {
               prep: 'Couscous mit 100 ml kochendem Wasser (Wasserkocher) übergießen, 5 Min. quellen lassen. Kichererbsen abspülen, Gemüse klein schneiden, alles mischen, mit Salz, Pfeffer und etwas Essig würzen.' },
   eierbox:  { type: 'lunch', name: 'Eier-Box mit Frischkäse', items: [['eier', 120], ['huett', 200], ['brot', 100], ['karotte', 150]],
               prep: 'Eier pellen und halbieren. Frischkäse in ein kleines Gefäß, Karotten in Sticks schneiden. Brot extra einpacken.' },
-  harzer:   { type: 'lunch', name: 'Harzer-Brote mit Apfel (leicht)', items: [['brot', 100], ['harzer', 100], ['gurke', 150], ['apfel', 150]],
-              prep: 'Brot mit Senf bestreichen, Harzer in Scheiben drauf. Gurke in Scheiben, Apfel ganz mitnehmen.' },
+  harzer:   { type: 'lunch', name: 'Harzer-Brote mit Gemüse (leicht)', items: [['brot', 100], ['harzer', 100], ['gurke', 150], ['tomate', 150]],
+              prep: 'Brot mit Senf bestreichen, Harzer in Scheiben drauf. Gurke in Scheiben schneiden, Tomaten dazu.' },
   oats:     { type: 'breakfast', name: 'Overnight Oats mit Skyr', items: [['hafer', 60], ['skyr', 200], ['beeren', 100]],
               prep: 'Haferflocken, Skyr, 100 ml Wasser und gefrorene Beeren in ein Glas, umrühren, über Nacht in den Kühlschrank.' },
   quarkbf:  { type: 'breakfast', name: 'Quark mit Banane & Hafer', items: [['quark', 250], ['banane', 120], ['hafer', 30]],
               prep: 'Quark glatt rühren, Haferflocken unterheben, Banane morgens drauf schneiden.' },
   pudding:  { type: 'snack', name: 'Protein-Pudding', items: [['pudding', 200]], prep: 'Einfach einpacken.' },
   eier2:    { type: 'snack', name: '2 gekochte Eier', items: [['eier', 120]], prep: 'Eier einpacken, Salz dazu.' },
-  skyrapf:  { type: 'snack', name: 'Skyr mit Apfel', items: [['skyr', 200], ['apfel', 150]], prep: 'Skyr in eine kleine Dose, Apfel dazu.' },
+  skyrbeer: { type: 'snack', name: 'Skyr mit Beeren', items: [['skyr', 200], ['beeren', 80]], prep: 'Skyr und gefrorene Beeren in eine kleine Dose – bis mittags sind sie aufgetaut.' },
 };
 const MARKETS = [['lidl', 'Lidl', 1], ['aldi', 'Aldi Nord', 1], ['rewe', 'Rewe (Eigenmarke ja!)', 1.12], ['kk', 'K+K', 1.1]];
 const WD = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag'];
@@ -929,9 +933,83 @@ function prepCard(){
       <small class="muted">${r.items.map(([id, g]) => `${amt(id, g)} ${esc(SHOP_ITEMS[id].name)}`).join(' · ')}</small><p class="small">${esc(r.prep)}</p></div>`; }).join('')}
   </section>`;
 }
+/* ---------- Einkaufstipps ---------- */
+// v: 'vegan' | 'veggie' | '' (Fleisch/Fisch) · pork-frei sind alle Einträge · fr: viel Fruchtzucker (nur in „Lieber meiden")
+const TIP_CATS = [['snack', '💪 Snacks'], ['brot', '🥪 Brotbelag'], ['we', '🍳 Wochenende'], ['suess', '🍫 Süßes'], ['obst', '🥦 Obst & Gemüse'], ['drink', '🥤 Getränke']];
+const TIPS = [
+  { cat: 'snack', v: 'veggie', name: 'Skyr oder High-Protein-Joghurt (natur)', ex: 'Eigenmarke bei allen Märkten', why: 'ca. 10–11 g Eiweiß pro 100 g, fast kein Fett. Mit TK-Beeren statt Fruchtjoghurt.' },
+  { cat: 'snack', v: 'veggie', name: 'Protein-Pudding', ex: 'Kühlregal, Eigenmarke oder Markenware', why: 'ca. 20 g Eiweiß pro Becher, wenig Zucker.', warn: 'Zutatenliste auf Gelatine prüfen (oft vom Schwein) – gelatinefreie Sorten nehmen.' },
+  { cat: 'snack', v: 'veggie', name: 'Körniger Frischkäse / Hüttenkäse', ex: 'Becher 200 g', why: 'ca. 12 g Eiweiß pro 100 g – pur, mit Gurke oder als Brotaufstrich.' },
+  { cat: 'snack', v: 'veggie', name: 'Gekochte Eier', ex: '6er-Pack, schon gekocht', why: 'ca. 7 g Eiweiß pro Ei, kein Kochen nötig.' },
+  { cat: 'snack', v: 'veggie', name: 'Harzer / Mainzer Käse', ex: 'Käsetheke oder Kühlregal', why: 'ca. 27 g Eiweiß pro 100 g bei unter 1 % Fett – einer der besten Eiweiß-Snacks.' },
+  { cat: 'snack', v: 'vegan', name: 'Edamame (TK)', ex: 'Tiefkühlregal', why: 'Pflanzliches Eiweiß (ca. 11 g/100 g), in 5 Min. in der Mikrowelle fertig.' },
+  { cat: 'snack', v: 'vegan', name: 'Nüsse, ungesalzen', ex: 'Mandeln, Erdnüsse, Walnüsse', why: 'Gute Fette und etwas Eiweiß.', warn: 'Sehr kalorienreich – eine Handvoll (30 g) abwiegen, nicht aus der Tüte essen.' },
+  { cat: 'snack', v: '', name: 'Rinder-Jerky / Beef-Jerky', ex: 'Snackregal', why: 'Viel Eiweiß, unterwegs haltbar, schweinefrei.', warn: 'Oft viel Salz und Zucker in der Marinade – Nährwerte vergleichen.' },
+  { cat: 'snack', v: '', name: 'Thunfisch-Snack / Thunfischsalat-Dose', ex: 'Konservenregal', why: 'Viel Eiweiß, lange haltbar – gut für die Schublade auf der Arbeit.' },
+  { cat: 'snack', v: 'vegan', name: 'Reiswaffeln / Maiswaffeln', ex: 'natur oder leicht gesalzen', why: 'Wenig Kalorien zum Knabbern. Mit Hüttenkäse oder Hummus wird ein Snack draus.' },
+  { cat: 'brot', v: '', name: 'Hähnchen- oder Putenbrust-Aufschnitt', ex: 'Kühlregal', why: 'ca. 20 g Eiweiß pro 100 g, sehr mager.', warn: 'Bei Geflügel-Mortadella, -Salami oder -Wiener die Zutaten prüfen: manchmal steckt Schweinespeck drin.' },
+  { cat: 'brot', v: 'vegan', name: 'Vegane Aufschnitte & Aufstriche', ex: 'z. B. Rügenwalder Mühle (vegane Leberwurst, Salami, Schinken Spicker)', why: 'Garantiert ohne Schwein. Vegane Aufschnitt-Scheiben haben oft ordentlich Eiweiß.', warn: 'Streichwurst ist meist eher fettig mit wenig Eiweiß – Genuss, dünn streichen, und mit Eiweiß-Belag kombinieren.' },
+  { cat: 'brot', v: 'vegan', name: 'Hummus', ex: 'Kühlregal', why: 'Pflanzlich, sättigend, passt zu Gemüsesticks.', warn: 'Recht viel Fett – ca. 2 EL pro Brot reichen.' },
+  { cat: 'brot', v: 'veggie', name: 'Frischkäse light / körniger Frischkäse', ex: 'Becher', why: 'Als Grundlage statt Butter – spart Fett, bringt Eiweiß.' },
+  { cat: 'brot', v: 'veggie', name: 'Käse light (bis 30 % Fett i. Tr.)', ex: 'Scheiben, z. B. Gouda light', why: 'ca. 30 g Eiweiß pro 100 g.' },
+  { cat: 'brot', v: '', name: 'Lachs (geräuchert) / Thunfischcreme', ex: 'Kühlregal', why: 'Eiweiß und gute Omega-3-Fette.' },
+  { cat: 'brot', v: 'vegan', name: 'Vollkorn- oder Eiweißbrot', ex: 'Brotregal oder Backstation', why: 'Sättigt länger als Toast. Eiweißbrot hat deutlich mehr Eiweiß und weniger Kohlenhydrate.' },
+  { cat: 'we', v: '', name: 'Hähnchenbrust / Putenschnitzel', ex: 'Frischfleisch oder TK', why: 'Viel Eiweiß, schnell in der Pfanne oder im Airfryer.' },
+  { cat: 'we', v: '', name: 'Rinderhack oder Geflügelhack', ex: 'Frischfleisch', why: 'Für Bolognese, Chili, Frikadellen.', warn: '„Gemischtes Hack" ist halb Schwein – immer „Rinderhack" oder „Geflügelhack" nehmen.' },
+  { cat: 'we', v: 'vegan', name: 'Veganes Hack', ex: 'z. B. Rügenwalder Mühle Mühlen Hack', why: 'Schweinefrei, viel Eiweiß, funktioniert in jeder Hack-Soße.' },
+  { cat: 'we', v: 'vegan', name: 'Tofu (natur oder geräuchert)', ex: 'Kühlregal', why: 'ca. 15 g Eiweiß pro 100 g, günstig. Geräucherter Tofu schmeckt auch kalt.' },
+  { cat: 'we', v: '', name: 'Lachs, Seelachs, Garnelen (TK)', ex: 'Tiefkühlregal', why: 'Viel Eiweiß, direkt aus dem Gefrierfach in Pfanne oder Ofen.' },
+  { cat: 'we', v: 'vegan', name: 'Linsen-, Erbsen- oder Kichererbsennudeln', ex: 'Nudelregal', why: 'Fast doppelt so viel Eiweiß wie normale Nudeln.' },
+  { cat: 'we', v: 'vegan', name: 'TK-Gemüse & Pfannengemüse (ohne Soße)', ex: 'Tiefkühlregal', why: 'Günstig, kein Schnippeln, macht satt mit wenig Kalorien.' },
+  { cat: 'we', v: 'vegan', name: 'Kartoffeln', ex: 'Gemüseabteilung', why: 'Sättigen besser als Pommes oder Nudeln, kaum Fett.' },
+  { cat: 'we', v: '', name: 'Fertigpizza', ex: 'Thunfisch, Hähnchen oder Gemüse', why: 'Wenn es mal schnell gehen muss.', warn: 'Salami, Schinken und Speck sind fast immer Schwein. Halbe Pizza + großer Salat.' },
+  { cat: 'suess', v: 'veggie', name: 'Skyr mit TK-Beeren und Süßstoff', ex: 'selbst gemischt', why: 'Süß, cremig, viel Eiweiß – Beeren haben wenig Fruchtzucker.' },
+  { cat: 'suess', v: 'vegan', name: 'Zartbitterschokolade ab 70 %', ex: 'Süßwarenregal', why: 'Wenig Zucker, 1–2 Stücke reichen.' },
+  { cat: 'suess', v: 'veggie', name: 'Proteinriegel', ex: 'Kassenbereich / Sportregal', why: 'Besser als Schokoriegel.', warn: 'Manche enthalten Gelatine oder viel Zucker. Süßungsmittel wie Maltit können in größeren Mengen Bauchgrummeln machen.' },
+  { cat: 'suess', v: 'vegan', name: 'Popcorn (salzig, selbst gemacht)', ex: 'Popcorn-Mais', why: 'Viel Volumen für wenig Kalorien, ohne Fruchtzucker.' },
+  { cat: 'obst', v: 'vegan', name: 'Beeren (TK)', ex: 'Himbeeren, Erdbeeren, Heidelbeeren', why: 'Wenig Fruchtzucker, günstig und lange haltbar.' },
+  { cat: 'obst', v: 'vegan', name: 'Zitrusfrüchte & Kiwi', ex: 'Mandarinen, Orangen, Grapefruit, Kiwi', why: 'Vergleichsweise wenig Fruchtzucker, viel Vitamin C.' },
+  { cat: 'obst', v: 'vegan', name: 'Banane (nicht überreif)', ex: 'Gemüseabteilung', why: 'Mittlerer Fruchtzuckergehalt – eine am Tag passt.' },
+  { cat: 'obst', v: 'vegan', name: 'Gemüse zum Knabbern', ex: 'Gurke, Paprika, Kohlrabi, Karotten, Cherrytomaten, Radieschen', why: 'Praktisch unbegrenzt – Gemüse hat kaum Fruchtzucker.' },
+  { cat: 'drink', v: 'vegan', name: 'Wasser, Sprudel, ungesüßter Tee, Kaffee', ex: 'überall', why: '0 kcal.' },
+  { cat: 'drink', v: 'vegan', name: 'Zero-Limonaden / Cola Zero', ex: 'Getränkeregal', why: 'Süß ohne Zucker, wenn Wasser mal nicht reicht.' },
+];
+const AVOID_FR = ['Fruchtsäfte, Smoothies, Saftschorlen', 'Trockenobst (Datteln, Rosinen …)', 'Honig, Agavendicksaft', 'Äpfel, Birnen, Mango, Weintrauben in größeren Mengen',
+  'Limonaden mit Zucker / Glukose-Fruktose-Sirup', 'Fruchtjoghurt und Müsliriegel mit Fruchtsüße'];
+const tipPrefs = () => { const c = shop(); return c.prefs || (c.prefs = { noPork: true, lowFr: true, veg: 'all' }); };
+function viewTips(){
+  const pr = tipPrefs(), cat = state.tipCat || 'snack';
+  const list = TIPS.filter(t => t.cat === cat && (pr.veg === 'all' || (pr.veg === 'veggie' ? t.v : t.v === 'vegan')));
+  const tag = v => v === 'vegan' ? '<span class="tag">🌱 vegan</span>' : v === 'veggie' ? '<span class="tag">🥚 vegetarisch</span>' : '';
+  let h = `<section class="card"><h3>📋 Meine Regeln</h3>
+    <p class="small muted mt">Gelten für alle Tipps hier. Schweinefleisch kommt in keinem Tipp vor.</p>
+    <div class="grid2"><div><label>Fruchtzucker</label><select data-pref="lowFr">${opt('1', 'wenig', pr.lowFr ? '1' : '0')}${opt('0', 'egal', pr.lowFr ? '1' : '0')}</select></div>
+    <div><label>Ernährung</label><select data-pref="veg">${opt('all', 'ohne Schwein', pr.veg)}${opt('veggie', 'vegetarisch', pr.veg)}${opt('vegan', 'vegan', pr.veg)}</select></div></div></section>
+    <div class="chips">${TIP_CATS.map(([k, l]) => `<button data-a="tipCat" data-k="${k}" class="${k === cat ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  h += list.length ? list.map(t => `<section class="card tip"><div class="row-between"><h3>${esc(t.name)}</h3>${tag(t.v)}</div>
+    <small class="muted">${esc(t.ex)}</small><p class="small mt">${esc(t.why)}</p>${t.warn ? `<p class="small mt warn">⚠️ ${esc(t.warn)}</p>` : ''}</section>`).join('')
+    : `<p class="card small muted">In dieser Kategorie gibt es nichts für „${pr.veg === 'vegan' ? 'vegan' : 'vegetarisch'}“.</p>`;
+  if (pr.lowFr && (cat === 'obst' || cat === 'suess' || cat === 'drink'))
+    h += `<section class="card"><h3>🚫 Lieber meiden (viel Fruchtzucker)</h3><ul class="small" style="padding-left:18px;margin:8px 0 0">${AVOID_FR.map(a => `<li>${a}</li>`).join('')}</ul></section>`;
+  h += `<section class="card"><h3>🔍 So liest du das Etikett</h3><ul class="small" style="padding-left:18px;margin:8px 0 0;line-height:1.5">
+    <li><b>Eiweiß:</b> ab 10 g pro 100 g ist ein guter Eiweiß-Snack. Noch besser: mindestens 1 g Eiweiß pro 10 kcal.</li>
+    <li><b>Zucker:</b> unter 5 g pro 100 g gilt als wenig.</li>
+    ${pr.lowFr ? `<li><b>Versteckter Fruchtzucker</b> in der Zutatenliste: Fruktose, Fruchtzucker, Glukose-Fruktose-Sirup, Fruchtsaftkonzentrat, Agavendicksaft, Honig, Apfelsüße. „Ohne Zuckerzusatz" heißt nicht ohne Fruchtzucker.</li>` : ''}
+    <li><b>Verstecktes Schwein:</b> Gelatine (ohne Angabe meist Schwein), Speck, Schmalz, „Gemischtes Hack", Salami, Fleischwurst, Leberwurst und Mortadella (außer Geflügel- oder vegane Varianten). Sicher sind Produkte mit Vegan-Siegel, „Rindergelatine“ oder Halal-Zeichen.</li>
+    <li><b>Salz:</b> unter 1,5 g pro 100 g ist gut – Aufschnitt und Jerky liegen oft darüber.</li>
+    <li><b>Reihenfolge:</b> Die Zutatenliste ist nach Menge sortiert. Steht Zucker unter den ersten drei, ist viel drin.</li></ul></section>
+  <p class="muted center small">Allgemeine Tipps, keine Ernährungsberatung. Bei Fragen zu Rheuma und Ernährung kann dein Rheumatologe dich an eine Ernährungsberatung verweisen.</p>`;
+  return h;
+}
+
 function viewShop(){
+  const sub = state.shopView || 'plan';
+  const head = `<h1 class="title">Einkauf</h1><div class="seg2"><button data-a="shopView" data-k="plan" class="${sub === 'plan' ? 'on' : ''}">🗓️ Wochenplan</button><button data-a="shopView" data-k="tips" class="${sub === 'tips' ? 'on' : ''}">💡 Einkaufstipps</button></div>`;
+  return head + (sub === 'tips' ? viewTips() : viewPlan());
+}
+function viewPlan(){
   const c = shop(), s = D.settings, t = today(), dow = dateObj(t).getDay(), L = shoppingList();
-  let h = `<h1 class="title">Einkauf & Wochenplan</h1>` + prepCard();
+  let h = prepCard();
   if (dow >= 1 && dow <= 5){
     const i = dow - 1, n = dayNut(i), done = c.logged[t];
     h += `<section class="card"><div class="row-between"><h3>☀️ Heute laut Plan</h3><span class="muted">${r0(n.kcal)} kcal</span></div>
@@ -942,7 +1020,7 @@ function viewShop(){
       <div><label>Budget pro Woche (€)</label><input data-shop="budget" inputmode="decimal" value="${fmt(c.budget, 2)}"></div>
       <div><label>Markt</label><select data-shop="market">${MARKETS.map(m => opt(m[0], m[1], c.market)).join('')}</select></div>
       <div><label>Frühstück</label><select data-shop="bf">${opt('none', 'keins', c.bf)}${opt('oats', 'Overnight Oats', c.bf)}${opt('quarkbf', 'Quark mit Banane', c.bf)}${opt('mix', 'abwechselnd', c.bf)}</select></div>
-      <div><label>Snack</label><select data-shop="snack">${opt('none', 'keiner', c.snack)}${['pudding', 'eier2', 'skyrapf'].map(r => opt(r, RECIPES[r].name, c.snack)).join('')}</select></div>
+      <div><label>Snack</label><select data-shop="snack">${opt('none', 'keiner', c.snack)}${['pudding', 'eier2', 'skyrbeer'].map(r => opt(r, RECIPES[r].name, c.snack)).join('')}</select></div>
     </div></section>
     <h4>Arbeits-Dose Montag–Freitag</h4>`;
   const lunches = Object.keys(RECIPES).filter(r => RECIPES[r].type === 'lunch');
@@ -1143,6 +1221,8 @@ const A = {
     if (!v.trim()){ delete shop().prices[id]; } else { const p = num(v); if (!(p >= 0 && p < 100)) return toast('Ungültiger Preis'); shop().prices[id] = p; }
     save(); render();
   },
+  shopView: el => { state.shopView = el.dataset.k; render(); window.scrollTo(0, 0); },
+  tipCat: el => { state.tipCat = el.dataset.k; render(); },
   shopReset: () => { shop().got = {}; save(); render(); },
   exportData: () => exportData(),
   resetAll: () => {
@@ -1265,6 +1345,7 @@ document.addEventListener('change', e => {
     if (k === 'budget'){ const v = num(t.value); if (v > 0) c.budget = Math.round(v * 100) / 100; } else c[k] = t.value;
     save(); render();
   }
+  else if (t.dataset.pref){ const pr = tipPrefs(); if (t.dataset.pref === 'lowFr') pr.lowFr = t.value === '1'; else pr.veg = t.value; save(); render(); }
   else if (t.dataset.day !== undefined){ shop().days[+t.dataset.day] = t.value; save(); render(); }
   else if (t.dataset.got){ const c = shop(); if (t.checked) c.got[t.dataset.got] = true; else delete c.got[t.dataset.got]; save(); t.closest('.shoprow').classList.toggle('got', t.checked); }
   else if (t.id === 'importFile'){ importData(t.files[0]); t.value = ''; }
