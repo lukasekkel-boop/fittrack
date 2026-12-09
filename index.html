@@ -134,6 +134,9 @@ label.btn{font-size:16px;cursor:pointer}
 .chips button.on{background:var(--accent);color:#04130a;font-weight:600}
 .tag{flex:none;font-size:12px;background:var(--card2);border-radius:10px;padding:3px 8px}
 .warn{color:var(--c)}
+.mini{background:var(--card2);border-radius:10px;padding:6px 10px;font-size:14px;flex:none}
+.offer{display:grid;grid-template-columns:1fr auto;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}.offer small{display:block}
+.okc{color:var(--accent)}.btn[disabled]{opacity:.6}
 .price{font-weight:600;padding:6px 0 6px 8px;text-decoration:underline dotted var(--muted)}
 #toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:.25s;z-index:40;pointer-events:none;white-space:nowrap}
 #toast.show{opacity:1;transform:translate(-50%,0)}
@@ -481,12 +484,16 @@ async function gemModels(key){
   return [...new Set([flash[0], lite[0], 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-2.5-flash', flash[1], lite[1], ...flash.slice(2)]
     .filter(n => n && (has(n) || !names.length)))];
 }
-async function gemGenerate(key, model, parts, json = true, ms = 45000){
+let gemSources = [];
+async function gemGenerate(key, model, parts, json = true, ms = 45000, tools){
+  const body = { contents: [{ parts }], generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0 } };
+  if (tools) body.tools = tools;
   const j = await fetchJson(`${GAPI}/${model}:generateContent`, ms, {
-    method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ contents: [{ parts }], generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0 } })
+    method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   });
-  return ((((j.candidates || [])[0] || {}).content || {}).parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+  const cand = (j.candidates || [])[0] || {};
+  gemSources = ((cand.groundingMetadata || {}).groundingChunks || []).map(g => g.web).filter(Boolean);
+  return ((cand.content || {}).parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
 }
 const keyInvalid = e => (e.status === 400 || e.status === 401 || e.status === 403) && /api[_ ]?key/i.test(e.body || '');
 // Lesbare Fehlerursache (zur Diagnose direkt anzeigen)
@@ -499,16 +506,16 @@ const cleanKey = s => String(s || '').replace(/[^\w.-]/g, '');
 // Probiert Modelle der Reihe nach (anderes Modell = eigenes Gratis-Kontingent)
 // Bei Zeitüberschreitung, Überlastung oder fehlendem Modell geht es mit dem nächsten Modell weiter.
 // log (optional) sammelt pro Modell Ergebnis und Dauer – für die Diagnose beim Schlüssel-Test.
-async function gemRun(key, parts, preferred, json = true, { ms = 45000, log } = {}){
+async function gemRun(key, parts, preferred, json = true, { ms = 45000, log, tools } = {}){
   let cands = await gemModels(key);
   if (preferred) cands = [preferred, ...cands.filter(m => m !== preferred)];
   let last;
   for (const m of cands.slice(0, 6)){
     const t0 = Date.now();
     try {
-      const text = await gemGenerate(key, m, parts, json, ms);
+      const text = await gemGenerate(key, m, parts, json, ms, tools);
       if (log) log.push(`✅ ${m} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
-      return { text, model: m };
+      return { text, model: m, sources: gemSources };
     } catch(e){
       last = e;
       if (log) log.push(`❌ ${m} (${((Date.now() - t0) / 1000).toFixed(1)} s): ${errDetail(e)}`);
@@ -830,117 +837,290 @@ function viewProgress(){
 /* ---------- Einkauf & Wochenplan (Mo–Fr, kalte Dose ohne Kochen) ---------- */
 // Richtpreise Eigenmarke (Discounter), geschätzt – in der App pro Artikel anpassbar.
 // n = [kcal, Eiweiß, KH, Fett] pro 100 g; pack = Packungsinhalt in g (bei Dosen: abgetropft)
+// keep = Tage haltbar nach dem Öffnen · up = wie weit Mengen erhöht werden dürfen, damit die Packung leer wird · use = Idee für einen Rest
 const SHOP_ITEMS = {
-  brot:     { name: 'Vollkornbrot', pack: 500, label: '500 g', price: 1.29, n: [210, 7, 36, 1.5], piece: [50, 'Scheibe', 'Scheiben'] },
-  wrap:     { name: 'Wraps', pack: 370, label: '6 Stück', price: 1.39, n: [300, 8.5, 50, 7], piece: [62, 'Wrap', 'Wraps'] },
-  huhnauf:  { name: 'Hähnchenbrust-Aufschnitt', pack: 150, label: '150 g', price: 1.99, n: [105, 22, 1, 1.5], fresh: true },
-  huhn:     { name: 'Hähnchen-Streifen, gegart', pack: 150, label: '150 g', price: 2.29, n: [120, 23, 1, 2.5], fresh: true },
-  quark:    { name: 'Magerquark', pack: 500, label: '500 g', price: 1.19, n: [67, 12, 4, 0.2], fresh: true },
-  skyr:     { name: 'Skyr natur', pack: 450, label: '450 g', price: 1.29, n: [63, 11, 4, 0.2], fresh: true },
-  huett:    { name: 'Körniger Frischkäse', pack: 200, label: '200 g', price: 0.99, n: [98, 12, 2.5, 4.3], fresh: true },
-  eier:     { name: 'Eier, gekocht', pack: 360, label: '6 Stück', price: 1.99, n: [155, 13, 1, 11], piece: [60, 'Ei', 'Eier'] },
-  thun:     { name: 'Thunfisch im eigenen Saft', pack: 130, label: 'Dose 185 g', price: 1.49, n: [110, 25, 0, 1], piece: [130, 'Dose', 'Dosen'] },
-  kidney:   { name: 'Kidneybohnen', pack: 240, label: 'Dose 400 g', price: 0.69, n: [95, 7, 12, 0.6] },
-  kicher:   { name: 'Kichererbsen', pack: 240, label: 'Dose 400 g', price: 0.79, n: [120, 7, 15, 2.5] },
-  mais:     { name: 'Mais', pack: 285, label: 'Dose 340 g', price: 0.89, n: [80, 3, 15, 1.2] },
+  brot:     { name: 'Vollkornbrot', pack: 500, label: '500 g', price: 1.29, n: [210, 7, 36, 1.5], piece: [50, 'Scheibe', 'Scheiben'], use: 'Rest einfrieren und scheibenweise auftauen' },
+  wrap:     { name: 'Wraps', pack: 370, label: '6 Stück', price: 1.39, n: [300, 8.5, 50, 7], piece: [62, 'Wrap', 'Wraps'], use: 'ungeöffnet lange haltbar, sonst einfrieren' },
+  nudeln:   { name: 'Vollkornnudeln', pack: 500, label: '500 g', price: 0.99, n: [350, 13, 65, 2.5] },
   couscous: { name: 'Couscous', pack: 500, label: '500 g', price: 1.19, n: [350, 12, 70, 1.5] },
-  harzer:   { name: 'Harzer Käse', pack: 200, label: '200 g', price: 1.29, n: [125, 27, 0, 0.5] },
   hafer:    { name: 'Haferflocken', pack: 500, label: '500 g', price: 0.89, n: [370, 13, 59, 7] },
-  beeren:   { name: 'TK-Beerenmischung', pack: 500, label: '500 g', price: 2.49, n: [45, 1, 8, 0.3] },
-  pudding:  { name: 'Protein-Pudding (ohne Gelatine)', pack: 200, label: '200 g', price: 0.99, n: [75, 10, 5, 1.5], piece: [200, 'Becher', 'Becher'] },
-  gurke:    { name: 'Salatgurke', pack: 400, label: '1 Stück', price: 0.69, n: [12, 0.6, 2, 0.1] },
-  tomate:   { name: 'Cherrytomaten', pack: 250, label: '250 g', price: 1.29, n: [20, 1, 3, 0.2] },
-  paprika:  { name: 'Paprika', pack: 500, label: '3 Stück', price: 1.99, n: [30, 1, 5, 0.3] },
-  karotte:  { name: 'Karotten', pack: 1000, label: '1 kg', price: 1.09, n: [36, 1, 7, 0.2] },
-  banane:   { name: 'Bananen', pack: 1000, label: 'ca. 1 kg', price: 1.39, n: [95, 1.1, 21, 0.2], piece: [120, 'Banane', 'Bananen'] },
+  huhnauf:  { name: 'Hähnchenbrust-Aufschnitt', pack: 150, label: '150 g', price: 1.99, n: [105, 22, 1, 1.5], keep: 3, use: 'abends aufs Brot oder in den Salat' },
+  putenauf: { name: 'Putenbrust-Aufschnitt', pack: 150, label: '150 g', price: 1.79, n: [100, 22, 1, 1], keep: 3, use: 'abends aufs Brot oder in den Salat' },
+  huhn:     { name: 'Hähnchen-Streifen, gegart', pack: 150, label: '150 g', price: 2.29, n: [120, 23, 1, 2.5], keep: 3, use: 'abends in die Pfanne oder in den Salat' },
+  lachs:    { name: 'Räucherlachs', pack: 100, label: '100 g', price: 2.49, n: [180, 21, 0, 10], keep: 2, up: 1.3, use: 'abends aufs Brot' },
+  thun:     { name: 'Thunfisch im eigenen Saft', pack: 130, label: 'Dose 185 g', price: 1.49, n: [110, 25, 0, 1], piece: [130, 'Dose', 'Dosen'], use: 'ungeöffnet lange haltbar' },
+  eier:     { name: 'Eier, gekocht', pack: 360, label: '6 Stück', price: 1.99, n: [155, 13, 1, 11], piece: [60, 'Ei', 'Eier'], keep: 7, use: 'abends aufs Brot oder in den Salat' },
+  quark:    { name: 'Magerquark', pack: 500, label: '500 g', price: 1.19, n: [67, 12, 4, 0.2], keep: 4, use: 'abends als Dip oder mit Beeren' },
+  skyr:     { name: 'Skyr natur', pack: 450, label: '450 g', price: 1.29, n: [63, 11, 4, 0.2], keep: 4, use: 'abends mit Beeren als Nachtisch' },
+  soja:     { name: 'Soja-Joghurt natur', pack: 500, label: '500 g', price: 1.19, n: [50, 4, 2, 2.5], keep: 4, use: 'abends mit Beeren' },
+  huett:    { name: 'Körniger Frischkäse', pack: 200, label: '200 g', price: 0.99, n: [98, 12, 2.5, 4.3], keep: 4, use: 'pur mit Gurke oder als Brotaufstrich' },
+  harzer:   { name: 'Harzer Käse', pack: 200, label: '200 g', price: 1.29, n: [125, 27, 0, 0.5], keep: 7, use: 'hält offen etwa eine Woche' },
+  feta:     { name: 'Hirtenkäse light', pack: 200, label: '200 g', price: 1.39, n: [160, 18, 1, 9], keep: 5, up: 1.3, use: 'abends in den Salat oder über Ofengemüse' },
+  mozz:     { name: 'Mozzarella light', pack: 125, label: '125 g', price: 0.89, n: [160, 19, 1, 9], piece: [125, 'Kugel', 'Kugeln'], use: 'ungeöffnet ein paar Wochen haltbar' },
+  tofu:     { name: 'Räuchertofu', pack: 200, label: '200 g', price: 1.79, n: [170, 17, 2, 10], keep: 4, up: 1.3, use: 'abends in die Pfanne' },
+  hummus:   { name: 'Hummus', pack: 200, label: '200 g', price: 1.29, n: [280, 7, 12, 22], keep: 5, up: 1.3, use: 'als Dip zu Gemüsesticks' },
+  pudding:  { name: 'Protein-Pudding (ohne Gelatine)', pack: 200, label: '200 g', price: 0.99, n: [75, 10, 5, 1.5], piece: [200, 'Becher', 'Becher'], use: 'ungeöffnet lange haltbar' },
+  kidney:   { name: 'Kidneybohnen', pack: 240, label: 'Dose 400 g', price: 0.69, n: [95, 7, 12, 0.6], keep: 2, up: 1.6, use: 'abends ins Chili, Rührei oder in den Salat' },
+  kicher:   { name: 'Kichererbsen', pack: 240, label: 'Dose 400 g', price: 0.79, n: [120, 7, 15, 2.5], keep: 2, up: 1.6, use: 'abends im Ofen rösten oder in den Salat' },
+  linsen:   { name: 'Linsen', pack: 265, label: 'Dose 400 g', price: 0.89, n: [90, 7, 13, 0.5], keep: 2, up: 1.6, use: 'abends in Suppe oder Soße' },
+  mais:     { name: 'Mais', pack: 285, label: 'Dose 340 g', price: 0.89, n: [80, 3, 15, 1.2], keep: 2, up: 2, use: 'abends ins Rührei, in die Pfanne oder den Salat' },
+  edamame:  { name: 'Edamame (TK)', pack: 500, label: '500 g', price: 2.49, n: [120, 11, 7, 5], use: 'bleibt im Gefrierfach' },
+  beeren:   { name: 'TK-Beerenmischung', pack: 500, label: '500 g', price: 2.49, n: [45, 1, 8, 0.3], use: 'bleibt im Gefrierfach' },
+  nuesse:   { name: 'Nüsse, ungesalzen', pack: 200, label: '200 g', price: 2.29, n: [600, 22, 7, 50] },
+  reisw:    { name: 'Reiswaffeln', pack: 100, label: '100 g', price: 0.79, n: [380, 8, 80, 3], piece: [8, 'Waffel', 'Waffeln'] },
+  gurke:    { name: 'Salatgurke', pack: 400, label: '1 Stück', price: 0.69, n: [12, 0.6, 2, 0.1], keep: 5, up: 2.2, use: 'als Snack knabbern' },
+  tomate:   { name: 'Cherrytomaten', pack: 250, label: '250 g', price: 1.29, n: [20, 1, 3, 0.2], keep: 6, up: 2, use: 'als Snack oder abends in den Salat' },
+  paprika:  { name: 'Paprika', pack: 500, label: '3 Stück', price: 1.99, n: [30, 1, 5, 0.3], keep: 7, up: 2, use: 'abends in die Pfanne oder als Sticks' },
+  kohlrabi: { name: 'Kohlrabi', pack: 300, label: '1 Stück', price: 0.79, n: [25, 2, 4, 0.2], keep: 7, up: 2, use: 'als Sticks knabbern' },
+  karotte:  { name: 'Karotten', pack: 1000, label: '1 kg', price: 1.09, n: [36, 1, 7, 0.2], keep: 21, use: 'halten im Kühlschrank 2–3 Wochen' },
+  banane:   { name: 'Banane', pack: 120, label: 'lose, pro Stück', price: 0.2, n: [95, 1.1, 21, 0.2], piece: [120, 'Banane', 'Bananen'], use: 'zu Hause essen oder reif einfrieren' },
+  kiwi:     { name: 'Kiwis', pack: 450, label: '6 Stück', price: 1.49, n: [60, 1, 12, 0.5], piece: [75, 'Kiwi', 'Kiwis'], use: 'halten ein paar Tage' },
+  schoko:   { name: 'Zartbitterschokolade', pack: 100, label: '100 g', price: 0.99, n: [550, 8, 30, 42], piece: [12.5, 'Reihe', 'Reihen'] },
+  chips:    { name: 'Chips', pack: 175, label: '175 g', price: 1.29, n: [520, 6, 52, 32] },
+  kekse:    { name: 'Kekse', pack: 200, label: '200 g', price: 1.29, n: [480, 6, 65, 22], piece: [15, 'Keks', 'Kekse'] },
 };
+// v: 'vegan' | 'veggie' | '' (mit Fleisch/Fisch) · treat: Genuss-Snack
 const RECIPES = {
-  brote:    { type: 'lunch', name: 'Hähnchen-Brote mit Frischkäse', items: [['brot', 150], ['huett', 60], ['huhnauf', 100], ['gurke', 150]],
+  brote:    { type: 'lunch', v: '', name: 'Hähnchen-Brote mit Frischkäse', items: [['brot', 150], ['huett', 60], ['huhnauf', 100], ['gurke', 150]],
               prep: 'Brot mit körnigem Frischkäse bestreichen, mit Hähnchen belegen, zusammenklappen. Gurke in Sticks schneiden und extra in die Dose.' },
-  wrap:     { type: 'lunch', name: 'Hähnchen-Wraps mit Quark-Creme', items: [['wrap', 124], ['huhn', 100], ['quark', 100], ['paprika', 50], ['mais', 50]],
+  putenbrot:{ type: 'lunch', v: '', name: 'Puten-Brote mit Tomaten', items: [['brot', 150], ['huett', 50], ['putenauf', 100], ['tomate', 100]],
+              prep: 'Brot mit Frischkäse bestreichen, Pute drauf, zusammenklappen. Tomaten extra dazu.' },
+  wrap:     { type: 'lunch', v: '', name: 'Hähnchen-Wraps mit Quark-Creme', items: [['wrap', 124], ['huhn', 100], ['quark', 100], ['paprika', 50], ['mais', 50]],
               prep: 'Quark mit Salz, Pfeffer und Kräutern verrühren, auf die Wraps streichen. Hähnchen, Paprika-Streifen und Mais drauf, fest einrollen, halbieren.' },
-  thun:     { type: 'lunch', name: 'Thunfisch-Bohnen-Salat', items: [['thun', 130], ['kidney', 120], ['mais', 70], ['paprika', 100], ['brot', 50]],
+  putenwrap:{ type: 'lunch', v: '', name: 'Puten-Wraps mit Hummus', items: [['wrap', 124], ['putenauf', 100], ['hummus', 40], ['paprika', 60], ['gurke', 60]],
+              prep: 'Wraps dünn mit Hummus bestreichen, Pute, Paprika- und Gurkenstreifen drauf, fest einrollen, halbieren.' },
+  thunwrap: { type: 'lunch', v: '', name: 'Thunfisch-Wraps', items: [['wrap', 124], ['thun', 130], ['quark', 60], ['mais', 50], ['gurke', 60]],
+              prep: 'Thunfisch abtropfen, mit Quark, Mais, Salz und Pfeffer verrühren. Auf die Wraps streichen, Gurkenstreifen drauf, einrollen.' },
+  thun:     { type: 'lunch', v: '', name: 'Thunfisch-Bohnen-Salat', items: [['thun', 130], ['kidney', 120], ['mais', 70], ['paprika', 100], ['brot', 50]],
               prep: 'Thunfisch, Bohnen und Mais abtropfen, Paprika würfeln. Alles mischen, mit Essig, Senf, Salz und Pfeffer abschmecken. Brotscheibe dazu.' },
-  couscous: { type: 'lunch', name: 'Couscous-Salat mit Hähnchen', items: [['couscous', 70], ['huhn', 100], ['kicher', 120], ['tomate', 100], ['gurke', 100]],
+  couscous: { type: 'lunch', v: '', name: 'Couscous-Salat mit Hähnchen', items: [['couscous', 70], ['huhn', 100], ['kicher', 120], ['tomate', 100], ['gurke', 100]],
               prep: 'Couscous mit 100 ml kochendem Wasser (Wasserkocher) übergießen, 5 Min. quellen lassen. Kichererbsen abspülen, Gemüse klein schneiden, alles mischen, mit Salz, Pfeffer und etwas Essig würzen.' },
-  eierbox:  { type: 'lunch', name: 'Eier-Box mit Frischkäse', items: [['eier', 120], ['huett', 200], ['brot', 100], ['karotte', 150]],
+  nudel:    { type: 'lunch', v: '', name: 'Nudelsalat mit Hähnchen', items: [['nudeln', 80], ['huhn', 100], ['paprika', 80], ['mais', 60], ['quark', 80]],
+              prep: 'Nudeln abends 10 Min. kochen, kalt abspülen. Quark mit Salz, Pfeffer, Senf und etwas Wasser zur Soße rühren, alles mischen.' },
+  lachs:    { type: 'lunch', v: '', name: 'Lachs-Brote mit Frischkäse', items: [['brot', 150], ['lachs', 100], ['huett', 80], ['gurke', 100]],
+              prep: 'Brot mit körnigem Frischkäse bestreichen, Lachs drauf, etwas Pfeffer. Gurkenscheiben extra.' },
+  eierbox:  { type: 'lunch', v: 'veggie', name: 'Eier-Box mit Frischkäse', items: [['eier', 120], ['huett', 200], ['brot', 100], ['karotte', 150]],
               prep: 'Eier pellen und halbieren. Frischkäse in ein kleines Gefäß, Karotten in Sticks schneiden. Brot extra einpacken.' },
-  harzer:   { type: 'lunch', name: 'Harzer-Brote mit Gemüse (leicht)', items: [['brot', 100], ['harzer', 100], ['gurke', 150], ['tomate', 150]],
+  harzer:   { type: 'lunch', v: 'veggie', name: 'Harzer-Brote mit Gemüse (leicht)', items: [['brot', 100], ['harzer', 100], ['gurke', 150], ['tomate', 150]],
               prep: 'Brot mit Senf bestreichen, Harzer in Scheiben drauf. Gurke in Scheiben schneiden, Tomaten dazu.' },
-  oats:     { type: 'breakfast', name: 'Overnight Oats mit Skyr', items: [['hafer', 60], ['skyr', 200], ['beeren', 100]],
+  caprese:  { type: 'lunch', v: 'veggie', name: 'Mozzarella-Tomaten-Brote', items: [['brot', 150], ['mozz', 125], ['tomate', 150]],
+              prep: 'Mozzarella in Scheiben schneiden, mit Tomaten aufs Brot, Salz, Pfeffer, getrocknete Kräuter.' },
+  linsen:   { type: 'lunch', v: 'veggie', name: 'Linsensalat mit Hirtenkäse', items: [['linsen', 200], ['feta', 60], ['tomate', 120], ['paprika', 80], ['brot', 50]],
+              prep: 'Linsen abspülen, Gemüse würfeln, Hirtenkäse zerbröseln. Mit Essig, Senf, Salz und Pfeffer mischen. Brot dazu.' },
+  huettbox: { type: 'lunch', v: 'veggie', name: 'Hüttenkäse-Box mit Gemüse', items: [['brot', 100], ['huett', 200], ['kohlrabi', 150], ['tomate', 100]],
+              prep: 'Frischkäse in eine Dose, Kohlrabi in Sticks schneiden, Tomaten dazu, Brot extra.' },
+  tofucous: { type: 'lunch', v: 'vegan', name: 'Couscous-Salat mit Räuchertofu', items: [['couscous', 70], ['tofu', 100], ['kicher', 120], ['paprika', 100], ['gurke', 80]],
+              prep: 'Couscous mit 100 ml kochendem Wasser übergießen, 5 Min. quellen lassen. Tofu würfeln, Gemüse schneiden, alles mischen, mit Salz, Pfeffer, Essig und Paprikapulver würzen.' },
+  hummwrap: { type: 'lunch', v: 'vegan', name: 'Hummus-Tofu-Wraps', items: [['wrap', 124], ['hummus', 40], ['tofu', 100], ['karotte', 80], ['gurke', 60]],
+              prep: 'Wraps mit Hummus bestreichen, Tofu in Streifen, Karotte raspeln, Gurke in Streifen. Einrollen, halbieren.' },
+  bohntofu: { type: 'lunch', v: 'vegan', name: 'Bohnen-Tofu-Salat', items: [['kidney', 120], ['kicher', 120], ['mais', 70], ['paprika', 100], ['tofu', 100]],
+              prep: 'Dosen abtropfen und abspülen, Tofu und Paprika würfeln. Mit Essig, Senf, Salz, Pfeffer und etwas Kreuzkümmel mischen.' },
+  tofubrot: { type: 'lunch', v: 'vegan', name: 'Räuchertofu-Brote mit Hummus', items: [['brot', 150], ['hummus', 40], ['tofu', 100], ['gurke', 100]],
+              prep: 'Brot mit Hummus bestreichen, Tofu in dünnen Scheiben drauf. Gurke extra.' },
+  linstofu: { type: 'lunch', v: 'vegan', name: 'Linsensalat mit Räuchertofu', items: [['linsen', 200], ['tofu', 100], ['paprika', 100], ['gurke', 100], ['brot', 50]],
+              prep: 'Linsen abspülen, Tofu, Paprika und Gurke würfeln. Mit Essig, Senf, Salz und Pfeffer mischen. Brot dazu.' },
+  oats:     { type: 'breakfast', v: 'veggie', name: 'Overnight Oats mit Skyr', items: [['hafer', 60], ['skyr', 200], ['beeren', 100]],
               prep: 'Haferflocken, Skyr, 100 ml Wasser und gefrorene Beeren in ein Glas, umrühren, über Nacht in den Kühlschrank.' },
-  quarkbf:  { type: 'breakfast', name: 'Quark mit Banane & Hafer', items: [['quark', 250], ['banane', 120], ['hafer', 30]],
+  quarkbf:  { type: 'breakfast', v: 'veggie', name: 'Quark mit Banane & Hafer', items: [['quark', 250], ['banane', 120], ['hafer', 30]],
               prep: 'Quark glatt rühren, Haferflocken unterheben, Banane morgens drauf schneiden.' },
-  pudding:  { type: 'snack', name: 'Protein-Pudding', items: [['pudding', 200]], prep: 'Einfach einpacken.' },
-  eier2:    { type: 'snack', name: '2 gekochte Eier', items: [['eier', 120]], prep: 'Eier einpacken, Salz dazu.' },
-  skyrbeer: { type: 'snack', name: 'Skyr mit Beeren', items: [['skyr', 200], ['beeren', 80]], prep: 'Skyr und gefrorene Beeren in eine kleine Dose – bis mittags sind sie aufgetaut.' },
+  quarkbeer:{ type: 'breakfast', v: 'veggie', name: 'Quark-Beeren-Bowl mit Nüssen', items: [['quark', 250], ['beeren', 100], ['nuesse', 15]],
+              prep: 'Quark mit etwas Wasser cremig rühren, gefrorene Beeren drauf (tauen über Nacht auf), morgens Nüsse drüber.' },
+  skyrkiwi: { type: 'breakfast', v: 'veggie', name: 'Skyr mit Kiwi & Nüssen', items: [['skyr', 250], ['kiwi', 150], ['nuesse', 15]],
+              prep: 'Skyr ins Glas, Kiwis schälen und würfeln, Nüsse drüber.' },
+  brotbf:   { type: 'breakfast', v: 'veggie', name: 'Frischkäse-Brot mit Tomate', items: [['brot', 100], ['huett', 100], ['tomate', 100]],
+              prep: 'Brot mit körnigem Frischkäse bestreichen, Tomaten halbieren und drauf.' },
+  veganoats:{ type: 'breakfast', v: 'vegan', name: 'Vegane Overnight Oats', items: [['hafer', 60], ['soja', 200], ['beeren', 100]],
+              prep: 'Haferflocken, Soja-Joghurt, 100 ml Wasser und gefrorene Beeren mischen, über Nacht in den Kühlschrank.' },
+  pudding:  { type: 'snack', v: 'veggie', name: 'Protein-Pudding', items: [['pudding', 200]], prep: 'Einfach einpacken.' },
+  skyrbeer: { type: 'snack', v: 'veggie', name: 'Skyr mit Beeren', items: [['skyr', 200], ['beeren', 80]], prep: 'Skyr und gefrorene Beeren in eine kleine Dose – bis nachmittags sind sie aufgetaut.' },
+  quarkdip: { type: 'snack', v: 'veggie', name: 'Paprika-Sticks mit Quark-Dip', items: [['quark', 150], ['paprika', 100]], prep: 'Quark mit Salz, Pfeffer und Kräutern verrühren, Paprika in Streifen schneiden.' },
+  reishuett:{ type: 'snack', v: 'veggie', name: 'Reiswaffeln mit Frischkäse', items: [['reisw', 24], ['huett', 100]], prep: 'Waffeln und Frischkäse getrennt einpacken, erst beim Essen bestreichen.' },
+  gemhum:   { type: 'snack', v: 'vegan', name: 'Gemüsesticks mit Hummus', items: [['karotte', 100], ['kohlrabi', 100], ['hummus', 40]], prep: 'Karotten und Kohlrabi in Sticks schneiden, Hummus in ein kleines Gefäß.' },
+  edam:     { type: 'snack', v: 'vegan', name: 'Edamame mit Salz', items: [['edamame', 150]], prep: 'Abends 4 Min. in kochendem Wasser garen, abkühlen lassen, salzen – schmeckt kalt.' },
+  nuss:     { type: 'snack', v: 'vegan', name: 'Handvoll Nüsse', items: [['nuesse', 30]], prep: '30 g abwiegen und einpacken.' },
+  kiwisn:   { type: 'snack', v: 'vegan', name: '2 Kiwis', items: [['kiwi', 150]], prep: 'Kiwis halbieren und einen Löffel mitnehmen.' },
+  schoko:   { type: 'snack', v: 'vegan', treat: true, name: 'Zartbitterschokolade', items: [['schoko', 25]], prep: 'Zwei Reihen abbrechen – genießen!' },
+  chips:    { type: 'snack', v: 'vegan', treat: true, name: 'Kleine Schale Chips', items: [['chips', 40]], prep: 'Eine Portion in eine Dose füllen, nicht die ganze Tüte mitnehmen.' },
+  kekse:    { type: 'snack', v: 'veggie', treat: true, name: '3 Kekse', items: [['kekse', 45]], prep: 'Einpacken und genießen.' },
 };
-const MARKETS = [['lidl', 'Lidl', 1], ['aldi', 'Aldi Nord', 1], ['rewe', 'Rewe (Eigenmarke ja!)', 1.12], ['kk', 'K+K', 1.1]];
+const vegOk = (v, pv) => pv === 'all' || (pv === 'veggie' ? !!v : v === 'vegan');
+// [id, Anzeige, Preisfaktor ggü. Discounter, Name für die Websuche]
+const MARKETS = [['lidl', 'Lidl', 1, 'Lidl'], ['aldi', 'Aldi Nord', 1, 'Aldi Nord'], ['rewe', 'Rewe (Eigenmarke ja!)', 1.12, 'Rewe'], ['kk', 'K+K', 1.1, 'K+K Klaas + Kock']];
 const WD = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag'];
-const shop = () => D.shop || (D.shop = { budget: 40, market: 'lidl', bf: 'oats', snack: 'pudding', days: ['brote', 'wrap', 'thun', 'couscous', 'eierbox'], prices: {}, got: {}, logged: {} });
+const shop = () => {
+  const c = D.shop || (D.shop = { budget: 40, market: 'lidl', prices: {}, got: {}, logged: {} });
+  if (!c.v2){ c.v2 = 1; c.bf = 'auto'; c.snack = 'auto'; c.treats = 2; delete c.days; delete c.plan; }
+  return c;
+};
 const mFactor = () => (MARKETS.find(m => m[0] === shop().market) || MARKETS[0])[2];
-const itemPrice = id => shop().prices[id] ?? Math.round(SHOP_ITEMS[id].price * mFactor() * 100) / 100;
 const euro = v => v.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
-function recNut(rid){
+// Angebote (per Gemini-Websuche geladen) gelten 7 Tage für den gewählten Markt
+function activeOffers(){ const c = shop(), o = c.offers; return o && o.market === c.market && (dateObj(today()) - dateObj(o.date)) / 864e5 < 7 ? o : null; }
+function offerPrice(id){
+  const o = activeOffers(), x = o && o.items.find(x => x.id === id && x.price > 0); if (!x) return null;
+  return x.grams > 0 ? Math.round(x.price / x.grams * SHOP_ITEMS[id].pack * 100) / 100 : x.price;
+}
+const offerIds = () => { const o = activeOffers(); return new Set(o ? o.items.filter(x => SHOP_ITEMS[x.id]).map(x => x.id) : []); };
+const basePrice = id => Math.round(SHOP_ITEMS[id].price * mFactor() * 100) / 100;
+const itemPrice = id => { const c = shop(); if (c.prices[id] != null) return c.prices[id]; const o = offerPrice(id), b = basePrice(id); return o != null && o < b ? o : b; };
+function recNut(rid, fac = {}){
   const t = { kcal: 0, p: 0, c: 0, f: 0 };
-  for (const [id, g] of RECIPES[rid].items){ const n = SHOP_ITEMS[id].n; t.kcal += n[0] * g / 100; t.p += n[1] * g / 100; t.c += n[2] * g / 100; t.f += n[3] * g / 100; }
+  for (const [id, g0] of RECIPES[rid].items){ const n = SHOP_ITEMS[id].n, g = g0 * (fac[id] || 1); t.kcal += n[0] * g / 100; t.p += n[1] * g / 100; t.c += n[2] * g / 100; t.f += n[3] * g / 100; }
   return t;
 }
 const recCost = rid => RECIPES[rid].items.reduce((a, [id, g]) => a + itemPrice(id) * g / SHOP_ITEMS[id].pack, 0);
 function amt(id, g){
   const it = SHOP_ITEMS[id];
   if (it.piece){ const n = Math.round(g / it.piece[0] * 2) / 2; return `${fmt(n)} ${n === 1 ? it.piece[1] : it.piece[2]}`; }
-  return `${r0(g)} g`;
+  return `${Math.round(g / 5) * 5} g`;
 }
-// Mahlzeiten eines Wochentags (0 = Montag)
-function dayMeals(i){
-  const c = shop(), out = [];
-  const bf = c.bf === 'mix' ? (i % 2 ? 'quarkbf' : 'oats') : c.bf;
-  if (RECIPES[bf]) out.push(['breakfast', bf]);
-  if (RECIPES[c.days[i]]) out.push(['lunch', c.days[i]]);
-  if (RECIPES[c.snack]) out.push(['snack', c.snack]);
-  return out;
+
+/* Wochenplan: P = { wk: Montag der Woche, lunch: [5], bf: [5], snack: [5] } */
+// Geplant wird die aktuelle Arbeitswoche – ab Samstag schon die nächste.
+const weekKey = () => { const w = dateObj(today()).getDay(); return addDays(today(), w === 0 ? 1 : w === 6 ? 2 : 1 - w); };
+function planMeals(P, i){
+  const o = [];
+  if (RECIPES[P.bf[i]]) o.push(['breakfast', P.bf[i]]);
+  if (RECIPES[P.lunch[i]]) o.push(['lunch', P.lunch[i]]);
+  if (RECIPES[P.snack[i]]) o.push(['snack', P.snack[i]]);
+  return o;
 }
-function dayNut(i){ const t = { kcal: 0, p: 0, c: 0, f: 0 }; for (const [, rid] of dayMeals(i)){ const n = recNut(rid); for (const k in t) t[k] += n[k]; } return t; }
-function shoppingList(){
-  const need = {};
-  for (let i = 0; i < 5; i++) for (const [, rid] of dayMeals(i)) for (const [id, g] of RECIPES[rid].items) need[id] = (need[id] || 0) + g;
-  const rows = Object.keys(need).map(id => {
-    const it = SHOP_ITEMS[id], packs = Math.max(1, Math.ceil(need[id] / it.pack - 0.05));
-    return { id, it, need: need[id], packs, cost: packs * itemPrice(id) };
-  });
-  rows.sort((a, b) => a.it.name.localeCompare(b.it.name, 'de'));
-  return { rows, total: rows.reduce((a, r) => a + r.cost, 0) };
-}
-// Teuerste Dosen gegen günstigere tauschen, bis das Budget passt
-function fitBudget(){
-  const c = shop(), lunches = Object.keys(RECIPES).filter(r => RECIPES[r].type === 'lunch').sort((a, b) => recCost(a) - recCost(b));
-  for (let n = 0; n < 10 && shoppingList().total > c.budget; n++){
-    const i = [0, 1, 2, 3, 4].sort((a, b) => recCost(c.days[b]) - recCost(c.days[a]))[0];
-    // höchstens 2× dasselbe Gericht pro Woche – sonst wird es eintönig
-    const cheaper = lunches.find(r => recCost(r) < recCost(c.days[i]) - 0.01 && c.days.filter(x => x === r).length < 2);
-    if (!cheaper) break; c.days[i] = cheaper;
+// Einkaufsliste + Mengen-Faktoren: Verderbliches wird so dosiert, dass angebrochene Packungen leer werden.
+function planCalc(P){
+  const need = {}, days = {};
+  for (let i = 0; i < 5; i++) for (const [, rid] of planMeals(P, i)) for (const [id, g] of RECIPES[rid].items){
+    need[id] = (need[id] || 0) + g; (days[id] = days[id] || []).push(i);
   }
+  const fac = {}, rows = []; let total = 0, waste = 0, span = 0;
+  for (const id in need){
+    const it = SHOP_ITEMS[id], n = need[id], perish = it.keep <= 7;
+    let packs = Math.max(1, Math.ceil(n / it.pack - 0.05)), f = 1;
+    if (perish && !it.piece){
+      const lo = Math.floor(n / it.pack);
+      if (lo >= 1 && lo * it.pack / n >= 0.85){ packs = lo; f = lo * it.pack / n; }
+      else { packs = Math.ceil(n / it.pack); f = Math.min(it.up || 1.5, packs * it.pack / n); }
+    }
+    const used = n * f, rest = Math.max(0, packs * it.pack - used), cost = packs * itemPrice(id);
+    fac[id] = f; total += cost;
+    if (perish && rest > it.pack * 0.03) waste += rest / it.pack * itemPrice(id);
+    const d = days[id]; if (perish && packs === 1 && d[d.length - 1] - d[0] > it.keep) span++;
+    rows.push({ id, it, need: used, packs, cost, rest, perish });
+  }
+  rows.sort((a, b) => a.it.name.localeCompare(b.it.name, 'de'));
+  return { fac, rows, total, waste, span };
 }
+function planScore(P, c, off){
+  const k = planCalc(P), L = P.lunch.filter(Boolean);
+  let s = k.waste * 4 + k.span * 1.5 + Math.max(0, k.total - c.budget) * 3 + k.rows.length * 0.12;
+  s += (L.length - new Set(L).size) * 2;                                   // Wiederholungen in der Woche
+  s += L.filter(r => (c.lastLunch || []).includes(r)).length * 0.8;        // Gerichte der Vorwoche
+  for (const r of k.rows) if (off.has(r.id)) s -= 0.6;                     // Angebote nutzen
+  return s;
+}
+function pools(){
+  const pv = tipPrefs().veg, ids = t => Object.keys(RECIPES).filter(r => RECIPES[r].type === t && vegOk(RECIPES[r].v, pv));
+  return { L: ids('lunch'), B: ids('breakfast'), S: ids('snack').filter(r => !RECIPES[r].treat), T: ids('snack').filter(r => RECIPES[r].treat) };
+}
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+// Viele zufällige Wochen durchprobieren und die beste nehmen (wenig Reste, im Budget, abwechslungsreich, Angebote)
+function genPlan(){
+  const c = shop(), p = pools(), off = offerIds();
+  const rot = (mode, pool) => {
+    if (mode === 'none' || !pool.length) return [null, null, null, null, null];
+    if (mode !== 'auto' && RECIPES[mode]) return Array(5).fill(mode);
+    const s = shuffle(pool).slice(0, Math.random() < 0.5 ? 2 : 3); return [0, 1, 2, 3, 4].map(i => s[i % s.length]);
+  };
+  let best, bs = Infinity;
+  for (let k = 0; k < 600; k++){
+    const sh = shuffle(p.L), P = { wk: weekKey(), lunch: [0, 1, 2, 3, 4].map(i => sh[i % sh.length]), bf: rot(c.bf, p.B), snack: rot(c.snack, p.S) };
+    const T = shuffle(p.T);
+    if (c.snack !== 'none' && T.length) shuffle([0, 1, 2, 3, 4]).slice(0, +c.treats || 0).forEach((d, j) => P.snack[d] = T[j % T.length]);
+    const s = planScore(P, c, off) + Math.random() * 1.2;
+    if (s < bs){ bs = s; best = P; }
+  }
+  return best;
+}
+function ensurePlan(){
+  const c = shop(), wk = weekKey();
+  if (!c.plan || c.plan.wk !== wk){ if (c.plan) c.lastLunch = c.plan.lunch; c.plan = genPlan(); c.got = {}; save(); }
+  return c.plan;
+}
+// Ein anderes Mittagessen für einen Tag – eins der besten, das noch nicht in der Woche vorkommt
+function rerollDay(i){
+  const c = shop(), P = ensurePlan(), off = offerIds(), L = pools().L;
+  let cands = L.filter(r => !P.lunch.includes(r)); if (!cands.length) cands = L.filter(r => r !== P.lunch[i]);
+  const top = cands.map(r => [r, planScore({ ...P, lunch: P.lunch.map((x, j) => j === i ? r : x) }, c, off)]).sort((a, b) => a[1] - b[1]).slice(0, 4);
+  if (top.length) P.lunch[i] = pick(top)[0];
+}
+const dayMeals = i => planMeals(ensurePlan(), i);
+function dayItems(i, k = planCalc(ensurePlan())){ return dayMeals(i).map(([m, rid]) => [m, rid, RECIPES[rid].items.map(([id, g]) => [id, g * (k.fac[id] || 1)])]); }
+function dayNut(i, k){
+  const t = { kcal: 0, p: 0, c: 0, f: 0 };
+  for (const [, , items] of dayItems(i, k)) for (const [id, g] of items){ const n = SHOP_ITEMS[id].n; t.kcal += n[0] * g / 100; t.p += n[1] * g / 100; t.c += n[2] * g / 100; t.f += n[3] * g / 100; }
+  return t;
+}
+const shoppingList = () => planCalc(ensurePlan());
 const recOpt = (rid, cur) => { const n = recNut(rid); return opt(rid, `${RECIPES[rid].name} · ${r0(n.kcal)} kcal · ${r0(n.p)} g E · ≈ ${euro(recCost(rid))}`, cur); };
+const recLabel = rid => RECIPES[rid].treat ? `${esc(RECIPES[rid].name)} 🍫` : esc(RECIPES[rid].name);
 function prepCard(){
   // Nächster Arbeitstag: heute Abend für morgen vorbereiten
   let k = 1;
   while ([0, 6].includes(dateObj(addDays(today(), k)).getDay())) k++;
-  const i = dateObj(addDays(today(), k)).getDay() - 1, meals = dayMeals(i);
+  const i = dateObj(addDays(today(), k)).getDay() - 1;
   return `<section class="card"><h3>🌙 Heute Abend vorbereiten</h3><p class="muted small">für ${k === 1 ? 'morgen, ' : ''}${WD[i]}</p>
-    ${meals.map(([m, rid]) => { const r = RECIPES[rid]; return `<div class="prep"><b>${mealName(m)}: ${esc(r.name)}</b>
-      <small class="muted">${r.items.map(([id, g]) => `${amt(id, g)} ${esc(SHOP_ITEMS[id].name)}`).join(' · ')}</small><p class="small">${esc(r.prep)}</p></div>`; }).join('')}
+    ${dayItems(i).map(([m, rid, items]) => `<div class="prep"><b>${mealName(m)}: ${recLabel(rid)}</b>
+      <small class="muted">${items.map(([id, g]) => `${amt(id, g)} ${esc(SHOP_ITEMS[id].name)}`).join(' · ')}</small><p class="small">${esc(RECIPES[rid].prep)}</p></div>`).join('')}
   </section>`;
+}
+// Aktuelle Angebote per Gemini mit Google-Suche finden
+async function fetchOffers(){
+  const g = gem(); if (!g.key) return toast('Erst unter Profil den Gemini-Schlüssel einrichten');
+  const c = shop(), m = MARKETS.find(x => x[0] === c.market) || MARKETS[0], pv = tipPrefs().veg;
+  const ids = Object.entries(SHOP_ITEMS).map(([id, it]) => `${id} = ${it.name}`).join('; ');
+  const prompt = `Heute ist der ${dateObj(today()).toLocaleDateString('de-DE')}. Suche im Web nach den aktuellen Wochenangeboten (Prospekt) von ${m[3]} in Deutschland – diese Woche oder ab dem nächsten Montag.
+Wähle bis zu 15 Lebensmittel-Angebote aus, die gesund und alltagstauglich sind: bevorzugt eiweißreich (Geflügel, Rind, Fisch, Milchprodukte, Hülsenfrüchte, Tofu), Gemüse, Vollkorn.
+Regeln: KEIN Schweinefleisch (auch kein gemischtes Hack, kein Speck, keine Salami, kein Schinken, keine Gelatine vom Schwein). Wenig Fruchtzucker: keine Säfte, Smoothies, Trockenobst, Honig oder Süßigkeiten; Obst nur Beeren, Zitrusfrüchte, Kiwi oder Bananen.${pv === 'vegan' ? ' Nur vegane Produkte.' : pv === 'veggie' ? ' Nur vegetarische Produkte (kein Fleisch, kein Fisch).' : ''}
+Ordne jedes Angebot einer dieser IDs zu, wenn es im Wesentlichen dasselbe Produkt ist, sonst "id": null: ${ids}.
+Nimm nur Angebote auf, die du in den Suchergebnissen wirklich gefunden hast – nichts erfinden.
+Antworte NUR mit JSON: {"valid":"Gültigkeit, z. B. 08.12.–13.12.","items":[{"name":"Produkt","size":"500 g","grams":500,"price":1.29,"id":"quark","note":"kurz, warum es passt"}]}`;
+  state.offerBusy = true; render();
+  try {
+    const r = await gemRun(g.key, [{ text: prompt }], g.model, false, { ms: 60000, tools: [{ google_search: {} }] });
+    const s = r.text.replace(/```(json)?/g, ''), j = JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1));
+    const items = (j.items || []).map(x => ({ name: String(x.name || '').trim().slice(0, 80), size: String(x.size || '').slice(0, 30), grams: +x.grams || 0,
+      price: +x.price || 0, id: SHOP_ITEMS[x.id] ? x.id : null, note: String(x.note || '').slice(0, 140) })).filter(x => x.name);
+    c.offers = { market: c.market, date: today(), valid: String(j.valid || '').slice(0, 40), items,
+      src: (r.sources || []).map(w => ({ t: String(w.title || 'Quelle').slice(0, 60), u: String(w.uri || '') })).filter(w => /^https:\/\//.test(w.u)).slice(0, 5) };
+    const used = items.filter(x => x.id).length;
+    if (used && !Object.keys(c.got).length){ c.plan = genPlan(); toast(`${items.length} Angebote gefunden – Plan neu gemischt`); }
+    else toast(items.length ? `${items.length} Angebote gefunden` : 'Keine passenden Angebote gefunden');
+  } catch(e){ toast('Angebote konnten nicht geladen werden: ' + errDetail(e)); }
+  state.offerBusy = false; save(); render();
+}
+function offersCard(){
+  const m = (MARKETS.find(x => x[0] === shop().market) || MARKETS[0])[1];
+  if (!gem().key) return `<section class="card"><h3>🏷️ Angebote</h3><p class="small muted mt">Mit deinem Gemini-Schlüssel (Profil → Foto-Erkennung) kann die App den aktuellen Prospekt von ${esc(m)} durchsuchen und gesunde Angebote in den Plan einbauen.</p></section>`;
+  const o = activeOffers(), used = new Set(shoppingList().rows.map(r => r.id));
+  let h = `<section class="card"><div class="row-between"><h3>🏷️ Angebote ${esc(m)}</h3>${o && o.valid ? `<small class="muted">${esc(o.valid)}</small>` : ''}</div>`;
+  if (o){
+    h += o.items.length ? o.items.map(x => `<div class="offer"><div><b>${esc(x.name)}</b> <small class="muted">${esc(x.size)}</small>
+        ${x.note ? `<small class="muted">${esc(x.note)}</small>` : ''}${x.id && used.has(x.id) ? '<small class="okc">✓ im Plan</small>' : ''}</div><b>${x.price ? euro(x.price) : ''}</b></div>`).join('')
+      : '<p class="small muted mt">Diesmal nichts Passendes gefunden.</p>';
+    if (o.src.length) h += `<p class="small muted mt">Quellen: ${o.src.map(w => `<a href="${esc(w.u)}" target="_blank" rel="noopener">${esc(w.t)}</a>`).join(' · ')}</p>`;
+    h += `<p class="small muted mt">Von der Google-Suche zusammengefasst (Stand ${dateObj(o.date).toLocaleDateString('de-DE')}) – Preise bitte im Prospekt oder in der Markt-App prüfen.</p>`;
+  } else h += `<p class="small muted mt">Sucht im aktuellen Prospekt nach gesunden Angeboten (ohne Schwein, wenig Fruchtzucker) und baut sie in den Plan ein.</p>`;
+  return h + `<button class="btn${o ? ' sec' : ''}" data-a="fetchOffers" ${state.offerBusy ? 'disabled' : ''}>${state.offerBusy ? '⏳ Suche läuft … (bis zu 1 Min.)' : o ? '🔄 Neu suchen' : '🔎 Angebote dieser Woche suchen'}</button></section>`;
 }
 /* ---------- Einkaufstipps ---------- */
 // v: 'vegan' | 'veggie' | '' (Fleisch/Fisch) · pork-frei sind alle Einträge · fr: viel Fruchtzucker (nur in „Lieber meiden")
-const TIP_CATS = [['snack', '💪 Snacks'], ['brot', '🥪 Brotbelag'], ['we', '🍳 Wochenende'], ['suess', '🍫 Süßes'], ['obst', '🥦 Obst & Gemüse'], ['drink', '🥤 Getränke']];
+const TIP_CATS = [['snack', '💪 Snacks'], ['brot', '🥪 Brotbelag'], ['we', '🍳 Wochenende'], ['suess', '🍫 Süßes'], ['obst', '🥦 Obst & Gemüse'], ['drink', '🥤 Getränke'], ['genuss', '😋 Genuss']];
 const TIPS = [
   { cat: 'snack', v: 'veggie', name: 'Skyr oder High-Protein-Joghurt (natur)', ex: 'Eigenmarke bei allen Märkten', why: 'ca. 10–11 g Eiweiß pro 100 g, fast kein Fett. Mit TK-Beeren statt Fruchtjoghurt.' },
   { cat: 'snack', v: 'veggie', name: 'Protein-Pudding', ex: 'Kühlregal, Eigenmarke oder Markenware', why: 'ca. 20 g Eiweiß pro Becher, wenig Zucker.', warn: 'Zutatenliste auf Gelatine prüfen (oft vom Schwein) – gelatinefreie Sorten nehmen.' },
   { cat: 'snack', v: 'veggie', name: 'Körniger Frischkäse / Hüttenkäse', ex: 'Becher 200 g', why: 'ca. 12 g Eiweiß pro 100 g – pur, mit Gurke oder als Brotaufstrich.' },
-  { cat: 'snack', v: 'veggie', name: 'Gekochte Eier', ex: '6er-Pack, schon gekocht', why: 'ca. 7 g Eiweiß pro Ei, kein Kochen nötig.' },
+  { cat: 'snack', v: 'vegan', name: 'Gemüsesticks mit Hummus', ex: 'Karotten, Kohlrabi, Paprika + Hummus-Becher', why: 'Knackig, sättigt und kaum Fruchtzucker.' },
+  { cat: 'snack', v: 'vegan', name: 'Kiwis & Mandarinen', ex: 'Obstabteilung', why: 'Süß, aber vergleichsweise wenig Fruchtzucker – 1–2 Stück als Snack.' },
   { cat: 'snack', v: 'veggie', name: 'Harzer / Mainzer Käse', ex: 'Käsetheke oder Kühlregal', why: 'ca. 27 g Eiweiß pro 100 g bei unter 1 % Fett – einer der besten Eiweiß-Snacks.' },
   { cat: 'snack', v: 'vegan', name: 'Edamame (TK)', ex: 'Tiefkühlregal', why: 'Pflanzliches Eiweiß (ca. 11 g/100 g), in 5 Min. in der Mikrowelle fertig.' },
   { cat: 'snack', v: 'vegan', name: 'Nüsse, ungesalzen', ex: 'Mandeln, Erdnüsse, Walnüsse', why: 'Gute Fette und etwas Eiweiß.', warn: 'Sehr kalorienreich – eine Handvoll (30 g) abwiegen, nicht aus der Tüte essen.' },
@@ -973,6 +1153,14 @@ const TIPS = [
   { cat: 'obst', v: 'vegan', name: 'Gemüse zum Knabbern', ex: 'Gurke, Paprika, Kohlrabi, Karotten, Cherrytomaten, Radieschen', why: 'Praktisch unbegrenzt – Gemüse hat kaum Fruchtzucker.' },
   { cat: 'drink', v: 'vegan', name: 'Wasser, Sprudel, ungesüßter Tee, Kaffee', ex: 'überall', why: '0 kcal.' },
   { cat: 'drink', v: 'vegan', name: 'Zero-Limonaden / Cola Zero', ex: 'Getränkeregal', why: 'Süß ohne Zucker, wenn Wasser mal nicht reicht.' },
+  { cat: 'genuss', v: '', name: 'Döner / Dürüm', ex: 'Hähnchen- oder Kalbsdöner', why: 'Ca. 650–850 kcal und gut 35 g Eiweiß. Mit viel Salat und Kräuter- oder Joghurtsoße ein ziemlich komplettes Essen.', warn: 'Döner ist in Deutschland praktisch nie Schwein (Kalb, Rind, Hähnchen, Pute) – wenn nichts dransteht, kurz fragen.' },
+  { cat: 'genuss', v: '', name: 'Pizza', ex: 'Thunfisch, Hähnchen, Margherita, Gemüse', why: 'Eine ganze Pizza hat ca. 800–1.100 kcal. Mit Salat dazu reicht oft auch eine halbe – der Rest schmeckt am nächsten Tag.', warn: 'Salami, Schinken und Speck sind fast immer Schwein.' },
+  { cat: 'genuss', v: '', name: 'Burger', ex: 'Rind oder Chicken', why: 'Ca. 500–750 kcal, Pommes extra 300–400 kcal. Kleine Pommes oder Salat als Beilage.', warn: 'Bacon ist Schweinespeck – ohne bestellen oder „Beef Bacon“ wählen.' },
+  { cat: 'genuss', v: '', name: 'Sushi', ex: 'Maki, Nigiri, Inside-Out', why: 'Um 400–600 kcal pro Portion, mit Fisch auch ordentlich Eiweiß.', warn: 'Süße Soßen (Teriyaki, Unagi) sparsam nehmen.' },
+  { cat: 'genuss', v: 'vegan', name: 'Chips & Knabberzeug', ex: 'Lieblingssorte', why: 'Eine Portion in eine Schale füllen statt aus der Tüte essen – 40 g sind ca. 200 kcal.' },
+  { cat: 'genuss', v: 'veggie', name: 'Eis', ex: 'Eisdiele oder Tiefkühltruhe', why: 'Eine Kugel hat ca. 100–150 kcal. Milcheis statt Fruchtsorbet – Sorbets bestehen viel aus Fruchtzucker.' },
+  { cat: 'genuss', v: 'vegan', name: 'Fruchtgummi (vegan)', ex: 'Sorten ohne Gelatine', why: 'Kleine Tüte statt großer Beutel.', warn: 'Normale Gummibärchen enthalten Gelatine, meist vom Schwein. Haushaltszucker ist zur Hälfte Fruchtzucker – lieber eine kleine Portion.' },
+  { cat: 'genuss', v: 'veggie', name: 'Kuchen', ex: 'Bäcker oder selbst gebacken', why: 'Käsekuchen ist einer der eiweißreicheren Kuchen. Ein Stück hat ca. 300–450 kcal.', warn: 'Apfel- und Birnenkuchen eher klein halten (Fruchtzucker).' },
 ];
 const AVOID_FR = ['Fruchtsäfte, Smoothies, Saftschorlen', 'Trockenobst (Datteln, Rosinen …)', 'Honig, Agavendicksaft', 'Äpfel, Birnen, Mango, Weintrauben in größeren Mengen',
   'Limonaden mit Zucker / Glukose-Fruktose-Sirup', 'Fruchtjoghurt und Müsliriegel mit Fruchtsüße'];
@@ -986,6 +1174,7 @@ function viewTips(){
     <div class="grid2"><div><label>Fruchtzucker</label><select data-pref="lowFr">${opt('1', 'wenig', pr.lowFr ? '1' : '0')}${opt('0', 'egal', pr.lowFr ? '1' : '0')}</select></div>
     <div><label>Ernährung</label><select data-pref="veg">${opt('all', 'ohne Schwein', pr.veg)}${opt('veggie', 'vegetarisch', pr.veg)}${opt('vegan', 'vegan', pr.veg)}</select></div></div></section>
     <div class="chips">${TIP_CATS.map(([k, l]) => `<button data-a="tipCat" data-k="${k}" class="${k === cat ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  if (cat === 'genuss') h += `<section class="card"><h3>😌 Ohne schlechtes Gewissen</h3><p class="small mt">Ernährung umstellen heißt nicht verzichten. Wenn der Großteil der Woche passt, sind Döner, Pizza oder Schokolade einfach eingeplanter Genuss. Ein Tag über dem Ziel ändert am Wochenschnitt kaum etwas – eintragen, genießen, am nächsten Tag normal weiter.</p></section>`;
   h += list.length ? list.map(t => `<section class="card tip"><div class="row-between"><h3>${esc(t.name)}</h3>${tag(t.v)}</div>
     <small class="muted">${esc(t.ex)}</small><p class="small mt">${esc(t.why)}</p>${t.warn ? `<p class="small mt warn">⚠️ ${esc(t.warn)}</p>` : ''}</section>`).join('')
     : `<p class="card small muted">In dieser Kategorie gibt es nichts für „${pr.veg === 'vegan' ? 'vegan' : 'vegetarisch'}“.</p>`;
@@ -1008,37 +1197,52 @@ function viewShop(){
   return head + (sub === 'tips' ? viewTips() : viewPlan());
 }
 function viewPlan(){
-  const c = shop(), s = D.settings, t = today(), dow = dateObj(t).getDay(), L = shoppingList();
+  const c = shop(), s = D.settings, t = today(), dow = dateObj(t).getDay(), P = ensurePlan(), K = planCalc(P), p = pools(), pv = tipPrefs().veg;
   let h = prepCard();
-  if (dow >= 1 && dow <= 5){
-    const i = dow - 1, n = dayNut(i), done = c.logged[t];
+  if (dow >= 1 && dow <= 5 && P.wk === addDays(t, 1 - dow)){
+    const i = dow - 1, n = dayNut(i, K), done = c.logged[t];
     h += `<section class="card"><div class="row-between"><h3>☀️ Heute laut Plan</h3><span class="muted">${r0(n.kcal)} kcal</span></div>
-      <p class="muted small mt">${dayMeals(i).map(([m, rid]) => `${mealName(m)}: ${esc(RECIPES[rid].name)}`).join('<br>')}</p>
+      <p class="muted small mt">${dayMeals(i).map(([m, rid]) => `${mealName(m)}: ${recLabel(rid)}`).join('<br>')}</p>
       ${done ? `<p class="small mt">✓ Heute schon ins Tagebuch übernommen.</p>` : `<button class="btn" data-a="planToDiary">Ins Tagebuch übernehmen</button>`}</section>`;
   }
+  h += `<section class="card"><div class="row-between"><h3>🗓️ Woche ab ${dateObj(P.wk).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' })}</h3>
+      <button class="mini" data-a="newPlan">🎲 Neu mischen</button></div>
+    <p class="small muted mt">Jede Woche gibt es automatisch neue Gerichte. Die Mengen sind so gerechnet, dass angebrochene Packungen leer werden.</p></section>`;
+  h += offersCard();
   h += `<section class="card"><h3>⚙️ Einstellungen</h3><div class="grid2">
       <div><label>Budget pro Woche (€)</label><input data-shop="budget" inputmode="decimal" value="${fmt(c.budget, 2)}"></div>
       <div><label>Markt</label><select data-shop="market">${MARKETS.map(m => opt(m[0], m[1], c.market)).join('')}</select></div>
-      <div><label>Frühstück</label><select data-shop="bf">${opt('none', 'keins', c.bf)}${opt('oats', 'Overnight Oats', c.bf)}${opt('quarkbf', 'Quark mit Banane', c.bf)}${opt('mix', 'abwechselnd', c.bf)}</select></div>
-      <div><label>Snack</label><select data-shop="snack">${opt('none', 'keiner', c.snack)}${['pudding', 'eier2', 'skyrbeer'].map(r => opt(r, RECIPES[r].name, c.snack)).join('')}</select></div>
+      <div><label>Frühstück</label><select data-shop="bf">${opt('auto', 'abwechselnd', c.bf)}${opt('none', 'keins', c.bf)}${p.B.map(r => opt(r, RECIPES[r].name, c.bf)).join('')}</select></div>
+      <div><label>Snack</label><select data-shop="snack">${opt('auto', 'abwechselnd', c.snack)}${opt('none', 'keiner', c.snack)}${p.S.map(r => opt(r, RECIPES[r].name, c.snack)).join('')}</select></div>
+      <div><label>Genuss-Snacks 🍫</label><select data-shop="treats">${[0, 1, 2, 3].map(n => opt(n, n ? `${n}× pro Woche` : 'keine', c.treats)).join('')}</select></div>
+      <div><label>Ernährung</label><select data-pref="veg">${opt('all', 'ohne Schwein', pv)}${opt('veggie', 'vegetarisch', pv)}${opt('vegan', 'vegan', pv)}</select></div>
     </div></section>
     <h4>Arbeits-Dose Montag–Freitag</h4>`;
-  const lunches = Object.keys(RECIPES).filter(r => RECIPES[r].type === 'lunch');
   for (let i = 0; i < 5; i++){
-    const n = dayNut(i), rest = s.kcal - n.kcal;
-    h += `<section class="card"><label style="margin-top:0">${WD[i]}</label><select data-day="${i}">${lunches.map(r => recOpt(r, c.days[i])).join('')}</select>
+    const n = dayNut(i, K), rest = s.kcal - n.kcal, L = p.L.includes(P.lunch[i]) ? p.L : [P.lunch[i], ...p.L];
+    const other = dayMeals(i).filter(([m]) => m !== 'lunch');
+    h += `<section class="card"><div class="row-between"><label style="margin:0">${WD[i]}</label><button class="mini" data-a="reroll" data-i="${i}" aria-label="Anderes Gericht für ${WD[i]}">🎲 anderes</button></div>
+      <select data-day="${i}" class="mt">${L.filter(r => RECIPES[r]).map(r => recOpt(r, P.lunch[i])).join('')}</select>
+      ${other.length ? `<p class="small mt">${other.map(([m, rid]) => `${mealName(m)}: ${recLabel(rid)}`).join(' · ')}</p>` : ''}
       <p class="small muted mt">Plan gesamt: ${r0(n.kcal)} kcal · <b style="color:var(--text)">${r0(n.p)} g Eiweiß</b> von ${s.p} g → fürs Abendessen bleiben ≈ <b style="color:var(--text)">${r0(rest)} kcal</b> und ${r0(Math.max(0, s.p - n.p))} g Eiweiß</p></section>`;
   }
-  const over = L.total > c.budget, pct = Math.min(100, L.total / (c.budget || 1) * 100);
+  h += `<section class="card"><h3>🥙 Wochenende = frei</h3><p class="small mt">Samstag und Sonntag plant die App nichts. Döner, Pizza oder Kuchen sind ausdrücklich erlaubt – einfach ins Tagebuch eintragen, ganz ohne schlechtes Gewissen. Was zählt, ist der Schnitt über die Woche. Ideen unter 💡 Einkaufstipps → 😋 Genuss.</p></section>`;
+  const over = K.total > c.budget, pct = Math.min(100, K.total / (c.budget || 1) * 100);
+  const leftovers = K.rows.filter(r => r.perish && r.rest > r.it.pack * 0.03);
   h += `<h4>Einkaufsliste für die Woche</h4><section class="card">
-    <div class="row-between"><h3>${euro(L.total)}</h3><span class="muted">Budget ${euro(c.budget)}</span></div>
+    <div class="row-between"><h3>${euro(K.total)}</h3><span class="muted">Budget ${euro(c.budget)}</span></div>
     <div class="bar mt"><div style="width:${pct}%;background:${over ? 'var(--danger)' : 'var(--accent)'}"></div></div>
-    ${over ? `<p class="small mt">⚠️ ${euro(L.total - c.budget)} über Budget.</p><button class="btn sec" data-a="fitBudget">Günstigere Dosen wählen</button>` : `<p class="small muted mt">${euro(c.budget - L.total)} Luft – z. B. für Zutaten zum Abendessen.</p>`}
-    <div class="mt">${L.rows.map(r => `<div class="shoprow${c.got[r.id] ? ' got' : ''}">
+    ${over ? `<p class="small mt">⚠️ ${euro(K.total - c.budget)} über Budget – „🎲 Neu mischen“ sucht eine günstigere Woche.</p>` : `<p class="small muted mt">${euro(c.budget - K.total)} Luft – z. B. für Zutaten zum Abendessen.</p>`}
+    <p class="small mt">${leftovers.length ? `♻️ ${leftovers.length === 1 ? 'Ein Rest bleibt' : `${leftovers.length} Reste bleiben`} übrig – Ideen stehen dabei (🕒).` : '♻️ Alles Frische wird aufgebraucht.'}</p>
+    <div class="mt">${K.rows.map(r => {
+      const note = r.perish ? (r.rest > r.it.pack * 0.03 ? `🕒 Rest ca. ${amt(r.id, r.rest)} – ${r.it.use}` : '')
+        : r.rest >= (r.it.piece ? r.it.piece[0] : r.it.pack * 0.1) ? `Rest ${amt(r.id, r.rest)}${r.it.use ? ' – ' + r.it.use : ' – hält sich'}` : '';
+      const sale = offerPrice(r.id) != null && c.prices[r.id] == null && offerPrice(r.id) < basePrice(r.id);
+      return `<div class="shoprow${c.got[r.id] ? ' got' : ''}">
       <input type="checkbox" data-got="${r.id}" ${c.got[r.id] ? 'checked' : ''} aria-label="${esc(r.it.name)} eingekauft">
       <div><b>${r.packs}× ${esc(r.it.name)}</b> <small class="muted">${esc(r.it.label)}</small>
-        <small class="muted">${amt(r.id, r.need)} gebraucht${r.it.fresh ? ' · 🕒 offen ca. 3 Tage haltbar' : ''}</small></div>
-      <button class="price" data-a="shopPrice" data-id="${r.id}">${euro(r.cost)}</button></div>`).join('')}</div>
+        <small class="muted">${amt(r.id, r.need)} im Plan${sale ? ' · <span class="okc">🏷️ Angebot</span>' : ''}</small>${note ? `<small class="muted">${note}</small>` : ''}</div>
+      <button class="price" data-a="shopPrice" data-id="${r.id}">${euro(r.cost)}</button></div>`; }).join('')}</div>
     <p class="small muted mt">Haben die meisten im Vorrat: Salz, Pfeffer, Senf, Essig, Kräuter.</p>
     <button class="btn sec" data-a="shopReset">Häkchen zurücksetzen</button></section>
   <p class="muted center small">Preise sind geschätzte Richtwerte für Eigenmarken${c.market === 'rewe' || c.market === 'kk' ? ' (bei Rewe/K+K ca. 10 % teurer gerechnet)' : ''}. Tippe auf einen Preis, um ihn an deinen Markt anzupassen.<br>Frisches wie Aufschnitt und Quark hält offen nur ein paar Tage – im Zweifel Mittwoch kurz nachkaufen.</p>`;
@@ -1205,7 +1409,7 @@ const A = {
   planToDiary: () => {
     const t = today(), i = dateObj(t).getDay() - 1; if (i < 0 || i > 4) return;
     const d = day(t); let kc = 0;
-    for (const [meal, rid] of dayMeals(i)) for (const [id, g] of RECIPES[rid].items){
+    for (const [meal, , items] of dayItems(i)) for (const [id, g] of items){
       const n = SHOP_ITEMS[id].n, m = g / 100;
       d.entries.push({ id: uid(), meal, name: SHOP_ITEMS[id].name, brand: '', foodId: null, grams: g, plan: true,
         per: { kcal: n[0], p: n[1], c: n[2], f: n[3] }, kcal: n[0] * m, p: n[1] * m, c: n[2] * m, f: n[3] * m });
@@ -1213,8 +1417,12 @@ const A = {
     }
     shop().logged[t] = true; save(); render(); toast(`${r0(kc)} kcal ins Tagebuch übernommen`);
   },
-  fitBudget: () => { const before = shoppingList().total; fitBudget(); save(); render(); const after = shoppingList().total;
-    toast(after < before ? `Neu: ${euro(after)}` : 'Günstiger geht es mit diesen Dosen nicht'); },
+  newPlan: () => {
+    const c = shop(); if (Object.keys(c.got).length && !confirm('Du hast schon Sachen abgehakt. Trotzdem neu mischen?')) return;
+    c.plan = genPlan(); c.got = {}; save(); render(); toast(`Neuer Plan: ${euro(shoppingList().total)}`);
+  },
+  reroll: el => { rerollDay(+el.dataset.i); save(); render(); },
+  fetchOffers: () => { if (!state.offerBusy) fetchOffers(); },
   shopPrice: el => {
     const id = el.dataset.id, v = prompt(`Preis für 1× ${SHOP_ITEMS[id].name} (${SHOP_ITEMS[id].label}) in €:`, fmt(itemPrice(id), 2));
     if (v === null) return;
@@ -1342,11 +1550,15 @@ document.addEventListener('change', e => {
   else if (t.id === 'exSel'){ state.exSel = t.value; render(); }
   else if (t.dataset.shop){
     const c = shop(), k = t.dataset.shop;
-    if (k === 'budget'){ const v = num(t.value); if (v > 0) c.budget = Math.round(v * 100) / 100; } else c[k] = t.value;
+    if (k === 'budget'){ const v = num(t.value); if (v > 0) c.budget = Math.round(v * 100) / 100; } else c[k] = k === 'treats' ? +t.value : t.value;
+    if (['bf', 'snack', 'treats'].includes(k)) c.plan = genPlan();
     save(); render();
   }
-  else if (t.dataset.pref){ const pr = tipPrefs(); if (t.dataset.pref === 'lowFr') pr.lowFr = t.value === '1'; else pr.veg = t.value; save(); render(); }
-  else if (t.dataset.day !== undefined){ shop().days[+t.dataset.day] = t.value; save(); render(); }
+  else if (t.dataset.pref){
+    const pr = tipPrefs(); if (t.dataset.pref === 'lowFr') pr.lowFr = t.value === '1'; else { pr.veg = t.value; if (shop().plan) shop().plan = genPlan(); }
+    save(); render();
+  }
+  else if (t.dataset.day !== undefined){ ensurePlan().lunch[+t.dataset.day] = t.value; save(); render(); }
   else if (t.dataset.got){ const c = shop(); if (t.checked) c.got[t.dataset.got] = true; else delete c.got[t.dataset.got]; save(); t.closest('.shoprow').classList.toggle('got', t.checked); }
   else if (t.id === 'importFile'){ importData(t.files[0]); t.value = ''; }
   else if (t.id === 'photoFile' && t.files[0]){
