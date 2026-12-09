@@ -124,6 +124,12 @@ label.btn{font-size:16px;cursor:pointer}
 .calc-big{text-align:center;margin:10px 0}.calc-big b{font-size:36px;color:var(--accent)}
 .calc-res .preview b{font-size:17px}
 .chart .goal{stroke:var(--muted);stroke-dasharray:4 4}
+.prep{padding:10px 0;border-top:1px solid var(--line);margin-top:10px}.prep small{display:block;margin:3px 0 6px}
+.shoprow{display:grid;grid-template-columns:24px 1fr auto;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.shoprow:last-child{border-bottom:0}.shoprow small{display:block}
+.shoprow input[type=checkbox]{width:22px;height:22px;padding:0;-webkit-appearance:checkbox;appearance:auto;accent-color:var(--accent)}
+.shoprow.got>div{opacity:.45;text-decoration:line-through}
+.price{font-weight:600;padding:6px 0 6px 8px;text-decoration:underline dotted var(--muted)}
 #toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:.25s;z-index:40;pointer-events:none;white-space:nowrap}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 </style>
@@ -132,6 +138,7 @@ label.btn{font-size:16px;cursor:pointer}
 <main id="view"></main>
 <nav id="tabs">
   <button data-a="tab" data-tab="diary"><span>📖</span>Tagebuch</button>
+  <button data-a="tab" data-tab="shop"><span>🛒</span>Einkauf</button>
   <button data-a="tab" data-tab="workout"><span>🏋️</span>Training</button>
   <button data-a="tab" data-tab="progress"><span>📈</span>Fortschritt</button>
   <button data-a="tab" data-tab="profile"><span>👤</span>Profil</button>
@@ -193,7 +200,7 @@ function totals(s){
 /* ---------- Rendering ---------- */
 function render(){
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
-  $('#view').innerHTML = ({ diary: viewDiary, workout: viewWorkouts, progress: viewProgress, profile: viewProfile })[state.tab]();
+  $('#view').innerHTML = ({ diary: viewDiary, shop: viewShop, workout: viewWorkouts, progress: viewProgress, profile: viewProfile })[state.tab]();
 }
 
 function ring(val, goal){
@@ -271,7 +278,10 @@ function calcGoals(p){
   const tdee = bmr * p.activity, floor = p.sex === 'm' ? 1500 : 1200;
   let kcal = Math.round((tdee + p.goal) / 10) * 10;
   const floored = kcal < floor; if (floored) kcal = floor;
-  const prot = Math.round(p.weight * (p.goal < 0 ? 2.0 : 1.8));
+  // Eiweiß nach Bezugsgewicht: bei deutlichem Übergewicht (BMI > 27) das Gewicht bei BMI 25,
+  // sonst kämen unrealistisch hohe Mengen heraus (z. B. 310 g bei 155 kg).
+  const ref = p.weight / (p.height / 100) ** 2 > 27 ? 25 * (p.height / 100) ** 2 : p.weight;
+  const prot = Math.round(ref * (p.goal < 0 ? 2.0 : 1.8));
   const fat = Math.round(kcal * 0.27 / 9);
   const carbs = Math.max(0, Math.round((kcal - prot * 4 - fat * 9) / 4));
   let eta = null; const diff = p.target ? p.target - p.weight : 0;
@@ -812,6 +822,151 @@ function viewProgress(){
   return h + `</section>`;
 }
 
+/* ---------- Einkauf & Wochenplan (Mo–Fr, kalte Dose ohne Kochen) ---------- */
+// Richtpreise Eigenmarke (Discounter), geschätzt – in der App pro Artikel anpassbar.
+// n = [kcal, Eiweiß, KH, Fett] pro 100 g; pack = Packungsinhalt in g (bei Dosen: abgetropft)
+const SHOP_ITEMS = {
+  brot:     { name: 'Vollkornbrot', pack: 500, label: '500 g', price: 1.29, n: [210, 7, 36, 1.5], piece: [50, 'Scheibe', 'Scheiben'] },
+  wrap:     { name: 'Wraps', pack: 370, label: '6 Stück', price: 1.39, n: [300, 8.5, 50, 7], piece: [62, 'Wrap', 'Wraps'] },
+  huhnauf:  { name: 'Hähnchenbrust-Aufschnitt', pack: 150, label: '150 g', price: 1.99, n: [105, 22, 1, 1.5], fresh: true },
+  huhn:     { name: 'Hähnchen-Streifen, gegart', pack: 150, label: '150 g', price: 2.29, n: [120, 23, 1, 2.5], fresh: true },
+  quark:    { name: 'Magerquark', pack: 500, label: '500 g', price: 1.19, n: [67, 12, 4, 0.2], fresh: true },
+  skyr:     { name: 'Skyr natur', pack: 450, label: '450 g', price: 1.29, n: [63, 11, 4, 0.2], fresh: true },
+  huett:    { name: 'Körniger Frischkäse', pack: 200, label: '200 g', price: 0.99, n: [98, 12, 2.5, 4.3], fresh: true },
+  eier:     { name: 'Eier, gekocht', pack: 360, label: '6 Stück', price: 1.99, n: [155, 13, 1, 11], piece: [60, 'Ei', 'Eier'] },
+  thun:     { name: 'Thunfisch im eigenen Saft', pack: 130, label: 'Dose 185 g', price: 1.49, n: [110, 25, 0, 1], piece: [130, 'Dose', 'Dosen'] },
+  kidney:   { name: 'Kidneybohnen', pack: 240, label: 'Dose 400 g', price: 0.69, n: [95, 7, 12, 0.6] },
+  kicher:   { name: 'Kichererbsen', pack: 240, label: 'Dose 400 g', price: 0.79, n: [120, 7, 15, 2.5] },
+  mais:     { name: 'Mais', pack: 285, label: 'Dose 340 g', price: 0.89, n: [80, 3, 15, 1.2] },
+  couscous: { name: 'Couscous', pack: 500, label: '500 g', price: 1.19, n: [350, 12, 70, 1.5] },
+  harzer:   { name: 'Harzer Käse', pack: 200, label: '200 g', price: 1.29, n: [125, 27, 0, 0.5] },
+  hafer:    { name: 'Haferflocken', pack: 500, label: '500 g', price: 0.89, n: [370, 13, 59, 7] },
+  beeren:   { name: 'TK-Beerenmischung', pack: 500, label: '500 g', price: 2.49, n: [45, 1, 8, 0.3] },
+  pudding:  { name: 'Protein-Pudding', pack: 200, label: '200 g', price: 0.99, n: [75, 10, 5, 1.5], piece: [200, 'Becher', 'Becher'] },
+  gurke:    { name: 'Salatgurke', pack: 400, label: '1 Stück', price: 0.69, n: [12, 0.6, 2, 0.1] },
+  tomate:   { name: 'Cherrytomaten', pack: 250, label: '250 g', price: 1.29, n: [20, 1, 3, 0.2] },
+  paprika:  { name: 'Paprika', pack: 500, label: '3 Stück', price: 1.99, n: [30, 1, 5, 0.3] },
+  karotte:  { name: 'Karotten', pack: 1000, label: '1 kg', price: 1.09, n: [36, 1, 7, 0.2] },
+  apfel:    { name: 'Äpfel', pack: 1000, label: '1 kg', price: 1.99, n: [55, 0.3, 13, 0.2], piece: [150, 'Apfel', 'Äpfel'] },
+  banane:   { name: 'Bananen', pack: 1000, label: 'ca. 1 kg', price: 1.39, n: [95, 1.1, 21, 0.2], piece: [120, 'Banane', 'Bananen'] },
+};
+const RECIPES = {
+  brote:    { type: 'lunch', name: 'Hähnchen-Brote mit Frischkäse', items: [['brot', 150], ['huett', 60], ['huhnauf', 100], ['gurke', 150]],
+              prep: 'Brot mit körnigem Frischkäse bestreichen, mit Hähnchen belegen, zusammenklappen. Gurke in Sticks schneiden und extra in die Dose.' },
+  wrap:     { type: 'lunch', name: 'Hähnchen-Wraps mit Quark-Creme', items: [['wrap', 124], ['huhn', 100], ['quark', 100], ['paprika', 50], ['mais', 50]],
+              prep: 'Quark mit Salz, Pfeffer und Kräutern verrühren, auf die Wraps streichen. Hähnchen, Paprika-Streifen und Mais drauf, fest einrollen, halbieren.' },
+  thun:     { type: 'lunch', name: 'Thunfisch-Bohnen-Salat', items: [['thun', 130], ['kidney', 120], ['mais', 70], ['paprika', 100], ['brot', 50]],
+              prep: 'Thunfisch, Bohnen und Mais abtropfen, Paprika würfeln. Alles mischen, mit Essig, Senf, Salz und Pfeffer abschmecken. Brotscheibe dazu.' },
+  couscous: { type: 'lunch', name: 'Couscous-Salat mit Hähnchen', items: [['couscous', 70], ['huhn', 100], ['kicher', 120], ['tomate', 100], ['gurke', 100]],
+              prep: 'Couscous mit 100 ml kochendem Wasser (Wasserkocher) übergießen, 5 Min. quellen lassen. Kichererbsen abspülen, Gemüse klein schneiden, alles mischen, mit Salz, Pfeffer und etwas Essig würzen.' },
+  eierbox:  { type: 'lunch', name: 'Eier-Box mit Frischkäse', items: [['eier', 120], ['huett', 200], ['brot', 100], ['karotte', 150]],
+              prep: 'Eier pellen und halbieren. Frischkäse in ein kleines Gefäß, Karotten in Sticks schneiden. Brot extra einpacken.' },
+  harzer:   { type: 'lunch', name: 'Harzer-Brote mit Apfel (leicht)', items: [['brot', 100], ['harzer', 100], ['gurke', 150], ['apfel', 150]],
+              prep: 'Brot mit Senf bestreichen, Harzer in Scheiben drauf. Gurke in Scheiben, Apfel ganz mitnehmen.' },
+  oats:     { type: 'breakfast', name: 'Overnight Oats mit Skyr', items: [['hafer', 60], ['skyr', 200], ['beeren', 100]],
+              prep: 'Haferflocken, Skyr, 100 ml Wasser und gefrorene Beeren in ein Glas, umrühren, über Nacht in den Kühlschrank.' },
+  quarkbf:  { type: 'breakfast', name: 'Quark mit Banane & Hafer', items: [['quark', 250], ['banane', 120], ['hafer', 30]],
+              prep: 'Quark glatt rühren, Haferflocken unterheben, Banane morgens drauf schneiden.' },
+  pudding:  { type: 'snack', name: 'Protein-Pudding', items: [['pudding', 200]], prep: 'Einfach einpacken.' },
+  eier2:    { type: 'snack', name: '2 gekochte Eier', items: [['eier', 120]], prep: 'Eier einpacken, Salz dazu.' },
+  skyrapf:  { type: 'snack', name: 'Skyr mit Apfel', items: [['skyr', 200], ['apfel', 150]], prep: 'Skyr in eine kleine Dose, Apfel dazu.' },
+};
+const MARKETS = [['lidl', 'Lidl', 1], ['aldi', 'Aldi Nord', 1], ['rewe', 'Rewe (Eigenmarke ja!)', 1.12], ['kk', 'K+K', 1.1]];
+const WD = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag'];
+const shop = () => D.shop || (D.shop = { budget: 40, market: 'lidl', bf: 'oats', snack: 'pudding', days: ['brote', 'wrap', 'thun', 'couscous', 'eierbox'], prices: {}, got: {}, logged: {} });
+const mFactor = () => (MARKETS.find(m => m[0] === shop().market) || MARKETS[0])[2];
+const itemPrice = id => shop().prices[id] ?? Math.round(SHOP_ITEMS[id].price * mFactor() * 100) / 100;
+const euro = v => v.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+function recNut(rid){
+  const t = { kcal: 0, p: 0, c: 0, f: 0 };
+  for (const [id, g] of RECIPES[rid].items){ const n = SHOP_ITEMS[id].n; t.kcal += n[0] * g / 100; t.p += n[1] * g / 100; t.c += n[2] * g / 100; t.f += n[3] * g / 100; }
+  return t;
+}
+const recCost = rid => RECIPES[rid].items.reduce((a, [id, g]) => a + itemPrice(id) * g / SHOP_ITEMS[id].pack, 0);
+function amt(id, g){
+  const it = SHOP_ITEMS[id];
+  if (it.piece){ const n = Math.round(g / it.piece[0] * 2) / 2; return `${fmt(n)} ${n === 1 ? it.piece[1] : it.piece[2]}`; }
+  return `${r0(g)} g`;
+}
+// Mahlzeiten eines Wochentags (0 = Montag)
+function dayMeals(i){
+  const c = shop(), out = [];
+  const bf = c.bf === 'mix' ? (i % 2 ? 'quarkbf' : 'oats') : c.bf;
+  if (RECIPES[bf]) out.push(['breakfast', bf]);
+  if (RECIPES[c.days[i]]) out.push(['lunch', c.days[i]]);
+  if (RECIPES[c.snack]) out.push(['snack', c.snack]);
+  return out;
+}
+function dayNut(i){ const t = { kcal: 0, p: 0, c: 0, f: 0 }; for (const [, rid] of dayMeals(i)){ const n = recNut(rid); for (const k in t) t[k] += n[k]; } return t; }
+function shoppingList(){
+  const need = {};
+  for (let i = 0; i < 5; i++) for (const [, rid] of dayMeals(i)) for (const [id, g] of RECIPES[rid].items) need[id] = (need[id] || 0) + g;
+  const rows = Object.keys(need).map(id => {
+    const it = SHOP_ITEMS[id], packs = Math.max(1, Math.ceil(need[id] / it.pack - 0.05));
+    return { id, it, need: need[id], packs, cost: packs * itemPrice(id) };
+  });
+  rows.sort((a, b) => a.it.name.localeCompare(b.it.name, 'de'));
+  return { rows, total: rows.reduce((a, r) => a + r.cost, 0) };
+}
+// Teuerste Dosen gegen günstigere tauschen, bis das Budget passt
+function fitBudget(){
+  const c = shop(), lunches = Object.keys(RECIPES).filter(r => RECIPES[r].type === 'lunch').sort((a, b) => recCost(a) - recCost(b));
+  for (let n = 0; n < 10 && shoppingList().total > c.budget; n++){
+    const i = [0, 1, 2, 3, 4].sort((a, b) => recCost(c.days[b]) - recCost(c.days[a]))[0];
+    // höchstens 2× dasselbe Gericht pro Woche – sonst wird es eintönig
+    const cheaper = lunches.find(r => recCost(r) < recCost(c.days[i]) - 0.01 && c.days.filter(x => x === r).length < 2);
+    if (!cheaper) break; c.days[i] = cheaper;
+  }
+}
+const recOpt = (rid, cur) => { const n = recNut(rid); return opt(rid, `${RECIPES[rid].name} · ${r0(n.kcal)} kcal · ${r0(n.p)} g E · ≈ ${euro(recCost(rid))}`, cur); };
+function prepCard(){
+  // Nächster Arbeitstag: heute Abend für morgen vorbereiten
+  let k = 1;
+  while ([0, 6].includes(dateObj(addDays(today(), k)).getDay())) k++;
+  const i = dateObj(addDays(today(), k)).getDay() - 1, meals = dayMeals(i);
+  return `<section class="card"><h3>🌙 Heute Abend vorbereiten</h3><p class="muted small">für ${k === 1 ? 'morgen, ' : ''}${WD[i]}</p>
+    ${meals.map(([m, rid]) => { const r = RECIPES[rid]; return `<div class="prep"><b>${mealName(m)}: ${esc(r.name)}</b>
+      <small class="muted">${r.items.map(([id, g]) => `${amt(id, g)} ${esc(SHOP_ITEMS[id].name)}`).join(' · ')}</small><p class="small">${esc(r.prep)}</p></div>`; }).join('')}
+  </section>`;
+}
+function viewShop(){
+  const c = shop(), s = D.settings, t = today(), dow = dateObj(t).getDay(), L = shoppingList();
+  let h = `<h1 class="title">Einkauf & Wochenplan</h1>` + prepCard();
+  if (dow >= 1 && dow <= 5){
+    const i = dow - 1, n = dayNut(i), done = c.logged[t];
+    h += `<section class="card"><div class="row-between"><h3>☀️ Heute laut Plan</h3><span class="muted">${r0(n.kcal)} kcal</span></div>
+      <p class="muted small mt">${dayMeals(i).map(([m, rid]) => `${mealName(m)}: ${esc(RECIPES[rid].name)}`).join('<br>')}</p>
+      ${done ? `<p class="small mt">✓ Heute schon ins Tagebuch übernommen.</p>` : `<button class="btn" data-a="planToDiary">Ins Tagebuch übernehmen</button>`}</section>`;
+  }
+  h += `<section class="card"><h3>⚙️ Einstellungen</h3><div class="grid2">
+      <div><label>Budget pro Woche (€)</label><input data-shop="budget" inputmode="decimal" value="${fmt(c.budget, 2)}"></div>
+      <div><label>Markt</label><select data-shop="market">${MARKETS.map(m => opt(m[0], m[1], c.market)).join('')}</select></div>
+      <div><label>Frühstück</label><select data-shop="bf">${opt('none', 'keins', c.bf)}${opt('oats', 'Overnight Oats', c.bf)}${opt('quarkbf', 'Quark mit Banane', c.bf)}${opt('mix', 'abwechselnd', c.bf)}</select></div>
+      <div><label>Snack</label><select data-shop="snack">${opt('none', 'keiner', c.snack)}${['pudding', 'eier2', 'skyrapf'].map(r => opt(r, RECIPES[r].name, c.snack)).join('')}</select></div>
+    </div></section>
+    <h4>Arbeits-Dose Montag–Freitag</h4>`;
+  const lunches = Object.keys(RECIPES).filter(r => RECIPES[r].type === 'lunch');
+  for (let i = 0; i < 5; i++){
+    const n = dayNut(i), rest = s.kcal - n.kcal;
+    h += `<section class="card"><label style="margin-top:0">${WD[i]}</label><select data-day="${i}">${lunches.map(r => recOpt(r, c.days[i])).join('')}</select>
+      <p class="small muted mt">Plan gesamt: ${r0(n.kcal)} kcal · <b style="color:var(--text)">${r0(n.p)} g Eiweiß</b> von ${s.p} g → fürs Abendessen bleiben ≈ <b style="color:var(--text)">${r0(rest)} kcal</b> und ${r0(Math.max(0, s.p - n.p))} g Eiweiß</p></section>`;
+  }
+  const over = L.total > c.budget, pct = Math.min(100, L.total / (c.budget || 1) * 100);
+  h += `<h4>Einkaufsliste für die Woche</h4><section class="card">
+    <div class="row-between"><h3>${euro(L.total)}</h3><span class="muted">Budget ${euro(c.budget)}</span></div>
+    <div class="bar mt"><div style="width:${pct}%;background:${over ? 'var(--danger)' : 'var(--accent)'}"></div></div>
+    ${over ? `<p class="small mt">⚠️ ${euro(L.total - c.budget)} über Budget.</p><button class="btn sec" data-a="fitBudget">Günstigere Dosen wählen</button>` : `<p class="small muted mt">${euro(c.budget - L.total)} Luft – z. B. für Zutaten zum Abendessen.</p>`}
+    <div class="mt">${L.rows.map(r => `<div class="shoprow${c.got[r.id] ? ' got' : ''}">
+      <input type="checkbox" data-got="${r.id}" ${c.got[r.id] ? 'checked' : ''} aria-label="${esc(r.it.name)} eingekauft">
+      <div><b>${r.packs}× ${esc(r.it.name)}</b> <small class="muted">${esc(r.it.label)}</small>
+        <small class="muted">${amt(r.id, r.need)} gebraucht${r.it.fresh ? ' · 🕒 offen ca. 3 Tage haltbar' : ''}</small></div>
+      <button class="price" data-a="shopPrice" data-id="${r.id}">${euro(r.cost)}</button></div>`).join('')}</div>
+    <p class="small muted mt">Haben die meisten im Vorrat: Salz, Pfeffer, Senf, Essig, Kräuter.</p>
+    <button class="btn sec" data-a="shopReset">Häkchen zurücksetzen</button></section>
+  <p class="muted center small">Preise sind geschätzte Richtwerte für Eigenmarken${c.market === 'rewe' || c.market === 'kk' ? ' (bei Rewe/K+K ca. 10 % teurer gerechnet)' : ''}. Tippe auf einen Preis, um ihn an deinen Markt anzupassen.<br>Frisches wie Aufschnitt und Quark hält offen nur ein paar Tage – im Zweifel Mittwoch kurz nachkaufen.</p>`;
+  return h;
+}
+
 /* ---------- Profil ---------- */
 function viewProfile(){
   const s = D.settings, p = s.profile;
@@ -969,6 +1124,26 @@ const A = {
   delWorkout: () => { if (!confirm('Training wirklich löschen?')) return; D.workouts = D.workouts.filter(w => w.id !== wCtx.id); save(); closeSheet(); render(); toast('Gelöscht'); },
 
   delWeight: el => { D.weights = D.weights.filter(w => w.date !== el.dataset.date); save(); render(); },
+  planToDiary: () => {
+    const t = today(), i = dateObj(t).getDay() - 1; if (i < 0 || i > 4) return;
+    const d = day(t); let kc = 0;
+    for (const [meal, rid] of dayMeals(i)) for (const [id, g] of RECIPES[rid].items){
+      const n = SHOP_ITEMS[id].n, m = g / 100;
+      d.entries.push({ id: uid(), meal, name: SHOP_ITEMS[id].name, brand: '', foodId: null, grams: g, plan: true,
+        per: { kcal: n[0], p: n[1], c: n[2], f: n[3] }, kcal: n[0] * m, p: n[1] * m, c: n[2] * m, f: n[3] * m });
+      kc += n[0] * m;
+    }
+    shop().logged[t] = true; save(); render(); toast(`${r0(kc)} kcal ins Tagebuch übernommen`);
+  },
+  fitBudget: () => { const before = shoppingList().total; fitBudget(); save(); render(); const after = shoppingList().total;
+    toast(after < before ? `Neu: ${euro(after)}` : 'Günstiger geht es mit diesen Dosen nicht'); },
+  shopPrice: el => {
+    const id = el.dataset.id, v = prompt(`Preis für 1× ${SHOP_ITEMS[id].name} (${SHOP_ITEMS[id].label}) in €:`, fmt(itemPrice(id), 2));
+    if (v === null) return;
+    if (!v.trim()){ delete shop().prices[id]; } else { const p = num(v); if (!(p >= 0 && p < 100)) return toast('Ungültiger Preis'); shop().prices[id] = p; }
+    save(); render();
+  },
+  shopReset: () => { shop().got = {}; save(); render(); },
   exportData: () => exportData(),
   resetAll: () => {
     if (!confirm('Wirklich ALLE Daten löschen? Das kann nicht rückgängig gemacht werden.')) return;
@@ -1085,6 +1260,13 @@ document.addEventListener('change', e => {
     rerenderEx(i);
   }
   else if (t.id === 'exSel'){ state.exSel = t.value; render(); }
+  else if (t.dataset.shop){
+    const c = shop(), k = t.dataset.shop;
+    if (k === 'budget'){ const v = num(t.value); if (v > 0) c.budget = Math.round(v * 100) / 100; } else c[k] = t.value;
+    save(); render();
+  }
+  else if (t.dataset.day !== undefined){ shop().days[+t.dataset.day] = t.value; save(); render(); }
+  else if (t.dataset.got){ const c = shop(); if (t.checked) c.got[t.dataset.got] = true; else delete c.got[t.dataset.got]; save(); t.closest('.shoprow').classList.toggle('got', t.checked); }
   else if (t.id === 'importFile'){ importData(t.files[0]); t.value = ''; }
   else if (t.id === 'photoFile' && t.files[0]){
     const file = t.files[0], meal = sheetType === 'add' ? addCtx.meal : mealByTime(); t.value = '';
